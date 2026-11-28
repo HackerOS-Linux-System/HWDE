@@ -1,0 +1,161 @@
+get <bit:gui>
+include <sys>
+include <conf>
+include <sysinfo>
+
+!! ============================================================================
+!! Dane dla widgetow panelu: CPU / RAM / temperatura, odtwarzacz multimedialny
+!! (MPRIS przez `playerctl`) i pogoda (wttr.in, pobierana w tle przez powloke).
+!! ============================================================================
+
+!! [suma, bezczynnosc] z /proc/stat (pierwsza linia "cpu ...")
+fun cpu_sample() -> List<Int> [
+    let out: List<Int> = [0, 0]
+    let txt = gui_read_file("/proc/stat")
+    let lines = s_split(txt, "\n")
+    if lines.len() == 0 [
+        end out
+    ]
+    let words = s_split(lines[0].clone(), " ")
+    let nums: List<Int> = []
+    let i = 0
+    while i < words.len() [
+        let w = trim(words[i].clone())
+        if w != "" and w != "cpu" [
+            nums.push(parse_i(w))
+        ]
+        i = i + 1
+    ]
+    if nums.len() < 5 [
+        end out
+    ]
+    let total = 0
+    let k = 0
+    while k < nums.len() and k < 8 [
+        total = total + nums[k]
+        k = k + 1
+    ]
+    out[0] = total
+    out[1] = nums[3] + nums[4]
+    end out
+]
+
+!! procent uzycia CPU miedzy dwiema probkami
+fun cpu_percent(prev_total: Int, prev_idle: Int, total: Int, idle: Int) -> Int [
+    let dt = total - prev_total
+    if dt <= 0 [
+        end 0
+    ]
+    let busy = dt - (idle - prev_idle)
+    end iclamp((busy * 100) / dt, 0, 100)
+]
+
+fun meminfo_kb(key: Str) -> Int [
+    let lines = s_split(gui_read_file("/proc/meminfo"), "\n")
+    let i = 0
+    while i < lines.len() [
+        if s_starts(lines[i].clone(), key + ":") [
+            let rest = trim(s_sub(lines[i].clone(), slen(key.clone()) + 1, slen(lines[i].clone())))
+            let sp = s_split(rest.clone(), " ")
+            end parse_i(sp[0].clone())
+        ]
+        i = i + 1
+    ]
+    end 0
+]
+
+fun mem_percent() -> Int [
+    let total = meminfo_kb("MemTotal")
+    let avail = meminfo_kb("MemAvailable")
+    if total <= 0 [
+        end 0
+    ]
+    end iclamp(((total - avail) * 100) / total, 0, 100)
+]
+
+!! najwyzsza temperatura w stopniach C (thermal_zone / hwmon) albo -1
+fun temp_celsius() -> Int [
+    let o = gui_run("sh", ["-c", "cat /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp1_input 2>/dev/null | sort -n | tail -1"])
+    let t = trim(o)
+    if t == "" [
+        end -1
+    ]
+    let v = parse_i(t)
+    if v > 1000 [
+        end v / 1000
+    ]
+    end v
+]
+
+!! ---------------------------------------------------------------- MPRIS (playerctl)
+fun have_playerctl() -> Bool [
+    end hw_which("playerctl")
+]
+
+fun player_args(c: Conf, rest: List<Str>) -> List<Str> [
+    let a: List<Str> = []
+    let p = trim(cget(c.clone(), "widgets.media_player"))
+    if p != "" [
+        a.push("-p")
+        a.push(p)
+    ]
+    let i = 0
+    while i < rest.len() [
+        a.push(rest[i].clone())
+        i = i + 1
+    ]
+    end a
+]
+
+!! "status|artysta|tytul" albo "" gdy nic nie gra
+fun media_info(c: Conf) -> Str [
+    if not have_playerctl() [
+        end ""
+    ]
+    let o = trim(gui_run("playerctl", player_args(c.clone(), ["metadata", "--format", "{{status}}|{{artist}}|{{title}}"])))
+    if o == "" or s_find(o.clone(), "No players") >= 0 [
+        end ""
+    ]
+    end o
+]
+
+fun media_cmd(c: Conf, what: Str) [
+    if have_playerctl() [
+        hw_status("playerctl", player_args(c.clone(), [what]))
+    ]
+]
+
+fun media_label(info: Str) -> Str [
+    let p = s_split(info.clone(), "|")
+    if p.len() < 3 [
+        end ""
+    ]
+    if p[1] == "" [
+        end p[2].clone()
+    ]
+    end p[1] + " - " + p[2]
+]
+
+fun media_playing(info: Str) -> Bool [
+    end s_starts(info.clone(), "Playing")
+]
+
+!! ---------------------------------------------------------------- pogoda (wttr.in)
+fun url_plus(s: Str) -> Str [
+    let t = trim(s)
+    t = s_replace(t.clone(), " ", "+")
+    end s_replace(t.clone(), "/", "")
+]
+
+fun weather_url(c: Conf) -> Str [
+    let city = url_plus(cget(c.clone(), "widgets.weather_city"))
+    let units = "m"
+    if cget(c.clone(), "widgets.weather_units") == "imperial" [
+        units = "u"
+    ]
+    end "https://wttr.in/" + city + "?format=%C+%t&" + units
+]
+
+fun weather_enabled(c: Conf) -> Bool [
+    end trim(cget(c.clone(), "widgets.weather_city")) != ""
+]
