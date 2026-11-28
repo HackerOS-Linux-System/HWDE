@@ -1,32 +1,74 @@
-#!/usr/bin/hl
-using <gen 2>
+#!/bin/sh
+# HWDE - skrypt sesji Wayland (SDDM / greetd uruchamiają go z hwde.desktop: Exec=hwde-session).
+#
+# Celowo zwykły POSIX sh, a NIE skrypt Hacker Lang (#!/usr/bin/hl): sesja musi ruszyć nawet wtedy,
+# gdy interpreter hl jest uszkodzony, w innej wersji albo go brak. W wersji 0.1.0 ten plik był
+# skryptem hl; w snapshotcie hl z 2026-08 parser zawieszał się w nieskończonej pętli na
+# warunkach porównania zamkniętych słowem `done`, a `> export ...` kończyło się błędem ENOENT -
+# labwc nigdy się nie uruchamiał (czarny ekran z kursorem po zalogowaniu).
+#
+# Log sesji: ~/.cache/hwde/session.log (oraz autostart.log obok) - tu szukaj przyczyny,
+# gdy po zalogowaniu widzisz czarny ekran.
 
-;; Ustawienie zmiennych środowiskowych
-> export XDG_SESSION_TYPE=wayland
-> export XDG_SESSION_DESKTOP=HWDE
-> export XDG_CURRENT_DESKTOP=HWDE:wlroots
-> export MOZ_ENABLE_WAYLAND=1
-> export QT_QPA_PLATFORM="wayland;xcb"
-> export GDK_BACKEND="wayland,x11"
-> export SDL_VIDEODRIVER="wayland,x11"
-> export ELECTRON_OZONE_PLATFORM_HINT=auto
-> export _JAVA_AWT_WM_NONREPARENTING=1
+LOGDIR="${XDG_CACHE_HOME:-$HOME/.cache}/hwde"
+mkdir -p "$LOGDIR" 2>/dev/null
+LOG="$LOGDIR/session.log"
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG" 2>/dev/null || echo 0)" -gt 204800 ]; then
+    tail -n 400 "$LOG" > "$LOG.old" 2>/dev/null && mv "$LOG.old" "$LOG"
+fi
+exec >>"$LOG" 2>&1
+echo "=== hwde-session $(date '+%F %T') user=$(id -un 2>/dev/null) vt=${XDG_VTNR:-?} ==="
 
-;; XCURSOR_SIZE z domyślną wartością 24
-% cursor_size: str = @XCURSOR_SIZE
-? @cursor_size == ""
-    % cursor_size: str = 24
-done
-> export XCURSOR_SIZE=@cursor_size
+# --- zmienne środowiskowe sesji ---------------------------------------
+export XDG_SESSION_TYPE=wayland
+export XDG_SESSION_DESKTOP=HWDE
+export XDG_CURRENT_DESKTOP=HWDE:wlroots
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM="wayland;xcb"
+export GDK_BACKEND="wayland,x11"
+export SDL_VIDEODRIVER="wayland,x11"
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+export _JAVA_AWT_WM_NONREPARENTING=1
+: "${XCURSOR_SIZE:=24}"
+export XCURSOR_SIZE
+# maszyny wirtualne / brak akceleracji 3D: pozwól wlroots użyć renderera programowego
+: "${WLR_RENDERER_ALLOW_SOFTWARE:=1}"
+export WLR_RENDERER_ALLOW_SOFTWARE
 
-;; Konfiguracja labwc generowana z ~/.config/hwde/hwde.conf (plik Hacker Langa; stary INI migruje sie sam)
-> hwde apply >/dev/null 2>&1
+# --- konfiguracja labwc generowana z ~/.config/hwde/hwde.conf -----------
+if command -v hwde >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 30 hwde apply
+    else
+        hwde apply
+    fi
+    echo "hwde apply: kod wyjścia $?"
+else
+    echo "BŁĄD: brak polecenia hwde w PATH ($PATH)"
+fi
 
-;; W sesji bez szyny D-Bus uruchom własną
-% dbus_addr: str = @DBUS_SESSION_BUS_ADDRESS
-> command -v dbus-run-session >/dev/null 2>&1
-? @dbus_addr == "" && ok
-    > exec dbus-run-session -- labwc $@
-done
+# Gdy generowanie się nie powiodło, labwc wystartowałby bez autostartu (= czarny ekran
+# z kursorem). Zawsze zapewnij minimalny autostart, który uruchomi powłokę HWDE.
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/labwc"
+if [ ! -s "$CFG/autostart" ]; then
+    echo "UWAGA: brak $CFG/autostart - tworzę minimalny"
+    mkdir -p "$CFG"
+    {
+        echo 'mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/hwde"'
+        echo 'hwde autostart >>"${XDG_CACHE_HOME:-$HOME/.cache}/hwde/autostart.log" 2>&1 &'
+    } > "$CFG/autostart"
+fi
 
-> exec labwc $@
+if ! command -v labwc >/dev/null 2>&1; then
+    echo "BŁĄD: brak labwc w PATH - zainstaluj pakiet labwc"
+    exit 1
+fi
+
+# --- szyna D-Bus sesji -------------------------------------------------
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-run-session >/dev/null 2>&1; then
+    echo "uruchamiam labwc przez dbus-run-session"
+    exec dbus-run-session -- labwc "$@"
+fi
+
+echo "uruchamiam labwc"
+exec labwc "$@"
