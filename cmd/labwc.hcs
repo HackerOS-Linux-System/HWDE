@@ -83,18 +83,14 @@ fun themerc_text(c: Conf, th: Theme) -> Str [
     end t
 ]
 
-fun keybind_xml(k: Str, v: Str) -> Str [
-    let key = k
-    let attrs = ""
-    if k == "Super_L" or k == "Super_R" [
-        attrs = " onRelease=\"yes\""
-    ]
-    let x = "    <keybind key=\"" + xml_esc(key.clone()) + "\"" + attrs + ">\n"
+!! pojedyncza akcja: "exec:polecenie" albo "action:Nazwa:atrybut=wartosc"
+fun action_xml(v: Str) -> Str [
+    let x = ""
     if s_starts(v.clone(), "exec:") [
-        x = x + "      <action name=\"Execute\" command=\"" + xml_esc(trim(s_sub(v.clone(), 5, slen(v.clone())))) + "\" />\n"
+        x = "      <action name=\"Execute\" command=\"" + xml_esc(trim(s_sub(v.clone(), 5, slen(v.clone())))) + "\" />\n"
     ] elif s_starts(v.clone(), "action:") [
         let parts = s_split(s_sub(v.clone(), 7, slen(v.clone())), ":")
-        x = x + "      <action name=\"" + xml_esc(parts[0].clone()) + "\""
+        x = "      <action name=\"" + xml_esc(parts[0].clone()) + "\""
         let i = 1
         while i < parts.len() [
             let kv = split_kv(parts[i].clone())
@@ -104,10 +100,29 @@ fun keybind_xml(k: Str, v: Str) -> Str [
             i = i + 1
         ]
         x = x + " />\n"
-    ] else [
+    ]
+    end x
+]
+
+!! wartosc skrotu moze laczyc kilka akcji separatorem " ++ ", np.
+!!   action:GoToDesktop:to=2 ++ exec:hwde desktop mark 2
+fun keybind_xml(k: Str, v: Str) -> Str [
+    let key = k
+    let attrs = ""
+    if k == "Super_L" or k == "Super_R" [
+        attrs = " onRelease=\"yes\""
+    ]
+    let body = ""
+    let parts = s_split(v.clone(), " ++ ")
+    let i = 0
+    while i < parts.len() [
+        body = body + action_xml(trim(parts[i].clone()))
+        i = i + 1
+    ]
+    if body == "" [
         end ""
     ]
-    end x + "    </keybind>\n"
+    end "    <keybind key=\"" + xml_esc(key.clone()) + "\"" + attrs + ">\n" + body + "    </keybind>\n"
 ]
 
 fun labwc_rc_text(c: Conf) -> Str [
@@ -154,6 +169,12 @@ fun labwc_rc_text(c: Conf) -> Str [
         x = x + keybind_xml(key_of(sorted[k].clone()), cget(c.clone(), sorted[k].clone()))
         k = k + 1
     ]
+    !! skrot W-A-F<n> przelacza pulpit n (uzywany przez przyciski pulpitow w panelu przez wtype)
+    let dn = 1
+    while dn <= iclamp(cget_i(c.clone(), "windows.workspaces"), 1, 10) [
+        x = x + keybind_xml("W-A-F" + (dn as Str), "action:GoToDesktop:to=" + (dn as Str) + " ++ exec:hwde desktop mark " + (dn as Str))
+        dn = dn + 1
+    ]
     x = x + "  </keyboard>\n  <mouse>\n    <default />\n  </mouse>\n"
     x = x + "  <libinput>\n    <device category=\"touchpad\">\n      <tap>" + yes_no(cget_b(c.clone(), "input.tap")) + "</tap>\n      <tapAndDrag>yes</tapAndDrag>\n      <naturalScroll>" + yes_no(cget_b(c.clone(), "input.natural_scroll")) + "</naturalScroll>\n      <disableWhileTyping>" + yes_no(cget_b(c.clone(), "input.disable_while_typing")) + "</disableWhileTyping>\n    </device>\n"
     x = x + "    <device category=\"default\">\n      <pointerSpeed>" + cget(c.clone(), "input.pointer_speed") + "</pointerSpeed>\n      <accelProfile>" + xml_esc(cget(c.clone(), "input.accel")) + "</accelProfile>\n    </device>\n  </libinput>\n"
@@ -198,7 +219,7 @@ fun labwc_apply(c: Conf, reconfigure: Bool) [
     gui_write_file(d + "/themerc-override", themerc_text(c.clone(), th))
     gui_write_file(d + "/menu.xml", labwc_menu_text(c.clone()))
     gui_write_file(d + "/environment", labwc_env_text(c.clone()))
-    gui_write_file(d + "/autostart", "# HWDE - generowane. Wlasne programy: zmienne autostart_a001... w hwde.conf\nhwde autostart >/dev/null 2>&1 &\n")
+    gui_write_file(d + "/autostart", "# HWDE - generowane. Wlasne programy: zmienne autostart_a001... w hwde.conf\nmkdir -p \"${XDG_CACHE_HOME:-$HOME/.cache}/hwde\"\nhwde autostart >>\"${XDG_CACHE_HOME:-$HOME/.cache}/hwde/autostart.log\" 2>&1 &\n")
     if reconfigure [
         !! labwc przeladowuje konfiguracje po SIGHUP (to samo robi `labwc --reconfigure`)
         hw_status("pkill", ["-HUP", "-u", hw_user(), "-x", "labwc"])
@@ -250,12 +271,16 @@ fun apply_display(c: Conf) [
 ]
 
 fun run_autostart() [
-    let c = conf_load()
+    let c = conf_live()
     if hw_which("dbus-update-activation-environment") [
         gui_spawn("dbus-update-activation-environment", ["--systemd", "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "DISPLAY"])
     ]
     apply_display(c.clone())
     night_apply(c.clone())
+    !! historia schowka: wl-paste --watch cliphist store (tylko gdy oba programy sa zainstalowane)
+    if hw_which("cliphist") and hw_which("wl-paste") [
+        gui_spawn("sh", ["-c", "wl-paste --type text --watch cliphist store & wl-paste --type image --watch cliphist store &"])
+    ]
     let agents = ["/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1", "/usr/libexec/polkit-gnome-authentication-agent-1", "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1", "/usr/bin/lxqt-policykit-agent", "/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1", "/usr/libexec/hyprpolkitagent"]
     let a = 0
     while a < agents.len() [
@@ -290,8 +315,18 @@ fun run_autostart() [
         if st == 0 [
             tries = 100
         ] else [
+            log("hwde shell zakonczyl sie kodem " + (st as Str) + " (proba " + ((tries + 1) as Str) + "/20)")
             tries = tries + 1
             hw_sleep_ms(1000)
         ]
+    ]
+    !! powloka nie wstala: nie zostawiaj czarnego ekranu - jednolite tlo i terminal z instrukcja
+    if tries < 100 [
+        log("hwde shell nie uruchomil sie - tryb awaryjny (tlo + terminal)")
+        if hw_which("swaybg") [
+            gui_spawn("swaybg", ["-c", "#18181b"])
+        ]
+        let term = role_command(c.clone(), "terminal")
+        gui_spawn("sh", ["-c", term + " -e sh -c 'echo \"HWDE: powloka nie wystartowala.\"; echo \"Log: ~/.cache/hwde/autostart.log i session.log\"; echo \"Diagnostyka: hwde selftest\"; exec $SHELL' || " + term])
     ]
 ]
