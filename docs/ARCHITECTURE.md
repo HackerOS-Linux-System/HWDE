@@ -39,3 +39,27 @@ Powiadomienia mogą pojawić się z opóźnieniem do 1 s (tyk powłoki), bo bibl
 `conf_load()` skanuje `hwde.conf` w poszukiwaniu nazw zmiennych (`% nazwa`, `::set nazwa`), uruchamia `hl -c` z krótkim
 programem, który importuje plik (`<< hwde.conf`) i drukuje wartość każdej zmiennej (trzy linie na zmienną: nazwa, `::type`, wartość —
 typ `nil` oznacza zmienną nieustawioną). Dzięki temu warunki i obliczenia w pliku są wykonywane przez interpreter, a HWDE dostaje gotowe wartości.
+
+## Pliki dodane w rozbudowie 0.3
+
+| Plik | Rola |
+|---|---|
+| `cmd/tray.hcs` | StatusNotifierWatcher + host (natywny Rust na własnym połączeniu D-Bus); lista ikon, `Activate`/`ContextMenu`; ikony z `IconPixmap` zapisywane jako PNG w `~/.cache/hwde/tray` |
+| `cmd/icons.hcs` | indeks motywu ikon (PNG; SVG przez `rsvg-convert` z cache `~/.cache/hwde/icons`) |
+| `cmd/sys.hcs` | (zmieniony) prymitywy D-Bus są teraz `pub`; powiadomienia: akcje, hinty, obrazy, `ActionInvoked`, budzenie pętli GUI przez `gui_inject_message` zamiast czekania na tyk |
+| `cmd/notifhist.hcs` | historia powiadomień (`~/.cache/hwde/notifs.log`) i czyszczenie markupu |
+| `cmd/widgets.hcs` | CPU/RAM/temperatura, MPRIS (`playerctl`), pogoda (`wttr.in`) |
+| `cmd/desktops.hcs` | pulpity: znacznik bieżącego pulpitu, przełączanie przez `wtype`, tapety per pulpit |
+| `cmd/power.hcs` | klapa (blokada `systemd-inhibit`), hibernacja, power-profiles-daemon, bateria |
+| `cmd/profiles.hcs` | profile, motywy `.hwtheme`, `conf_live()` (konfiguracja + aktywny profil), polecenia `hwde profile` / `hwde theme` |
+| `cmd/diag.hcs` | `conf_error()` (błąd z numerem linii), mowa, `hwde selftest` |
+| `cmd/netpop.hcs`, `cmd/popups2.hcs` | okienka: Wi-Fi, Bluetooth, dźwięk, menu traya, centrum powiadomień, schowek, przegląd okien |
+| `cmd/calc.hcs` | kalkulator launchera (rekurencyjny parser w natywnym Rust) |
+| `cmd/settings2.hcs` | strony Ustawień 10–19 i wykrywanie konfliktów skrótów |
+
+**Dlaczego pewne rzeczy są takie, a nie inne**
+* gui nie obsługuje prawego przycisku myszy, więc ikona traya wywołuje `Activate` (lub `ContextMenu` przy `panel.tray_click=menu`), a pełna lista akcji jest w `hwde popup tray`.
+* Menu `dbusmenu` ikon traya nie jest rysowane przez HWDE - `ContextMenu` pokazuje je sama aplikacja.
+* labwc nie ma IPC do zmiany pulpitu: panel wysyła skrót `W-A-F<n>` przez `wtype` (generator `rc.xml` dodaje te skróty).
+* AT-SPI (czytnik ekranu) nie jest zaimplementowane; zamiast tego `a11y.speak` czyta powiadomienia.
+* `conf_live()` używają powłoka, popupy i blokada; Ustawienia edytują surowy `hwde.conf`, żeby profil nie wpisał się do pliku bazowego.
