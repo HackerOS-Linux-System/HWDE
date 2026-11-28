@@ -3,6 +3,14 @@ include <sys>
 include <conf>
 include <sysinfo>
 include <wallpaper>
+include <tray>
+include <icons>
+include <profiles>
+include <widgets>
+include <power>
+include <diag>
+include <desktops>
+include <notifhist>
 
 !! ============================================================================
 !! hwde shell - panel, tapeta, powiadomienia (demon org.freedesktop.Notifications),
@@ -17,7 +25,11 @@ struct Notif [
     body: Str,
     urg: Int,
     born: Int,
-    life: Int
+    life: Int,
+    icon: Str,
+    image: Str,
+    actions: Str,
+    desktop: Str
 ]
 
 struct Shell [
@@ -35,7 +47,20 @@ struct Shell [
     stamp: Int,
     ticks: Int,
     idle_lock: Bool,
-    wimg: Bool
+    wimg: Bool,
+    cpu_total: Int,
+    cpu_idle: Int,
+    cpu: Int,
+    mem: Int,
+    temp: Int,
+    media: Str,
+    weather: Str,
+    warned: Int,
+    lid: Bool,
+    desk: Int,
+    dock: List<AppEntry>,
+    ppd: Str,
+    unread: Int
 ]
 
 struct Win [
@@ -45,12 +70,14 @@ struct Win [
 ]
 
 fun shell_new() -> Shell [
-    let c = conf_load()
+    let c = conf_live()
     let th = hw_theme(c.clone())
     let t: List<TopLevel> = []
     let o: List<OutputInfo> = []
     let n: List<Notif> = []
-    end Shell(c, th, t, o, clock_now(), vol_get(), vol_muted(), net_get(), battery_pct(), battery_charging_now(), n, conf_mtime_sum(), 0, false, false)
+    let d: List<AppEntry> = []
+    let cs = cpu_sample()
+    end Shell(c, th, t, o, clock_now(), vol_get(), vol_muted(), net_get(), battery_pct(), battery_charging_now(), n, conf_mtime_sum(), 0, false, false, cs[0], cs[1], 0, mem_percent(), temp_celsius(), "", "", 0, false, desk_get(), d, "", nh_unread())
 ]
 
 !! ---------------------------------------------------------------- moduly panelu
@@ -124,6 +151,135 @@ fun mod_settings(s: Shell) -> Element [
     end tooltip(button("").with_icon("settings").on_press("settings").class("ghost icon"), tr(s.c.clone(), "Ustawienia", "Settings"))
 ]
 
+!! ---------------------------------------------------------------- nowe moduly panelu
+fun tray_icon_file(c: Conf, e: TrayEntry) -> Str [
+    let name = e.icon.clone()
+    if e.status == "NeedsAttention" and e.attn != "" [
+        name = e.attn.clone()
+    ]
+    if name != "" [
+        let f = hw_icon_find(name, 22, icon_theme_pref(c.clone()), e.theme.clone())
+        if f != "" [
+            end f
+        ]
+    ]
+    end e.pixmap.clone()
+]
+
+fun mod_tray(s: Shell) -> Element [
+    if not cget_b(s.c.clone(), "panel.tray") [
+        end space().width(fixed(0.0))
+    ]
+    let es = tray_entries()
+    let kids: List<Element> = []
+    let i = 0
+    while i < es.len() [
+        let e = es[i].clone()
+        let label = e.title.clone()
+        if label == "" [
+            label = e.id.clone()
+        ]
+        let f = tray_icon_file(s.c.clone(), e.clone())
+        let inner = text(initial_of(label.clone())).bold().size(13.0)
+        if f != "" [
+            inner = icon_image(f, 18.0)
+        ]
+        let tip = label
+        if e.tip != "" [
+            tip = e.tip.clone()
+        ]
+        let b = button_with(inner).on_press("tray:" + e.key).class("ghost").padding(5.0)
+        kids.push(tooltip(b, tip))
+        i = i + 1
+    ]
+    if es.len() > 0 [
+        kids.push(tooltip(button("").with_icon("chevron-down").on_press("traymenu").class("ghost icon"), tr(s.c.clone(), "Menu ikon w zasobniku", "Tray icon menus")))
+    ]
+    end row(kids).spacing(0.0).align_y(1)
+]
+
+fun mod_notifs(s: Shell) -> Element [
+    let ic = "bell"
+    if cget_b(s.c.clone(), "notify.dnd") [
+        ic = "bell-off"
+    ]
+    let items: List<Element> = [ icon(ic).size(17.0) ]
+    if s.unread > 0 [
+        items.push(text((s.unread as Str)).size(12.0).bold().color(s.th.p.primary))
+    ]
+    end tooltip(button_with(row(items).spacing(4.0).align_y(1)).on_press("notifs").class("ghost").padding_xy(10.0, 6.0), tr(s.c.clone(), "Powiadomienia", "Notifications"))
+]
+
+fun mod_stat(s: Shell, ic: Str, value: Str, tip: Str, warn: Bool) -> Element [
+    let t = text(value).size(13.0)
+    if warn [
+        t = t.color(s.th.p.danger)
+    ]
+    end tooltip(row([ icon(ic).size(15.0).color(s.th.p.subtext), t ]).spacing(4.0).align_y(1).padding_xy(6.0, 0.0), tip)
+]
+
+fun mod_cpu(s: Shell) -> Element [
+    end mod_stat(s.clone(), "cpu", (s.cpu as Str) + "%", "CPU", s.cpu >= 90)
+]
+
+fun mod_mem(s: Shell) -> Element [
+    end mod_stat(s.clone(), "hard-drive", (s.mem as Str) + "%", "RAM", s.mem >= 90)
+]
+
+fun mod_temp(s: Shell) -> Element [
+    if s.temp < 0 [
+        end space().width(fixed(0.0))
+    ]
+    end mod_stat(s.clone(), "triangle-alert", (s.temp as Str) + "°C", tr(s.c.clone(), "Temperatura", "Temperature"), s.temp >= 85)
+]
+
+fun mod_media(s: Shell) -> Element [
+    if s.media == "" [
+        end space().width(fixed(0.0))
+    ]
+    let pp = "play"
+    if media_playing(s.media.clone()) [
+        pp = "pause"
+    ]
+    let label = text(short_title(media_label(s.media.clone()), 28)).size(13.0).color(s.th.p.subtext)
+    end row([ button("").with_icon("skip-back").on_press("m_prev").class("ghost icon"), button("").with_icon(pp).on_press("m_pp").class("ghost icon"), button("").with_icon("skip-forward").on_press("m_next").class("ghost icon"), label ]).spacing(0.0).align_y(1)
+]
+
+fun mod_weather(s: Shell) -> Element [
+    if s.weather == "" [
+        end space().width(fixed(0.0))
+    ]
+    end mod_stat(s.clone(), "sun", short_title(s.weather.clone(), 22), cget(s.c.clone(), "widgets.weather_city"), false)
+]
+
+fun mod_desktops(s: Shell) -> Element [
+    let n = desk_count(s.c.clone())
+    if n < 2 [
+        end space().width(fixed(0.0))
+    ]
+    let kids: List<Element> = []
+    let i = 1
+    while i <= n [
+        let b = button(i as Str).on_press("desk:" + (i as Str)).class("ghost").padding_xy(9.0, 5.0).size(13.0)
+        if i == s.desk [
+            b = b.background(with_alpha(s.th.p.text, 34)).color(s.th.p.text)
+        ] else [
+            b = b.color(s.th.p.subtext)
+        ]
+        kids.push(b)
+        i = i + 1
+    ]
+    end row(kids).spacing(2.0).align_y(1)
+]
+
+fun mod_clipboard(s: Shell) -> Element [
+    end tooltip(button("").with_icon("copy").on_press("clipboard").class("ghost icon"), tr(s.c.clone(), "Schowek", "Clipboard"))
+]
+
+fun mod_overview(s: Shell) -> Element [
+    end tooltip(button("").with_icon("monitor").on_press("overview").class("ghost icon"), tr(s.c.clone(), "Przegląd okien", "Window overview"))
+]
+
 fun mod_by_name(s: Shell, name: Str) -> Element [
     if name == "launcher" [
         end mod_launcher(s.clone())
@@ -149,6 +305,36 @@ fun mod_by_name(s: Shell, name: Str) -> Element [
     if name == "settings" [
         end mod_settings(s.clone())
     ]
+    if name == "tray" [
+        end mod_tray(s.clone())
+    ]
+    if name == "notifications" [
+        end mod_notifs(s.clone())
+    ]
+    if name == "cpu" [
+        end mod_cpu(s.clone())
+    ]
+    if name == "memory" [
+        end mod_mem(s.clone())
+    ]
+    if name == "temperature" [
+        end mod_temp(s.clone())
+    ]
+    if name == "media" [
+        end mod_media(s.clone())
+    ]
+    if name == "weather" [
+        end mod_weather(s.clone())
+    ]
+    if name == "desktops" [
+        end mod_desktops(s.clone())
+    ]
+    if name == "clipboard" [
+        end mod_clipboard(s.clone())
+    ]
+    if name == "overview" [
+        end mod_overview(s.clone())
+    ]
     end space().width(fixed(0.0))
 ]
 
@@ -167,9 +353,13 @@ fun mod_group(s: Shell, key: Str) -> Element [
 ]
 
 fun bar_view(s: Shell) -> Element [
-    let layout = bar_layout(mod_group(s.clone(), "panel.left"), mod_group(s.clone(), "panel.center"), mod_group(s.clone(), "panel.right"))
+    end bar_view_for(s.clone(), "panel", "hwde-panel")
+]
+
+fun bar_view_for(s: Shell, pre: Str, eid: Str) -> Element [
+    let layout = bar_layout(mod_group(s.clone(), pre + ".left"), mod_group(s.clone(), pre + ".center"), mod_group(s.clone(), pre + ".right"))
     let e = container(layout)
-    e.id = "hwde-panel"
+    e.id = eid
     end e.background(panel_bg(s.c.clone(), s.th.clone())).padding(0.0).radius(panel_radius(s.c.clone(), s.th.clone())).border(1.0, s.th.p.border).fill_all()
 ]
 
@@ -209,48 +399,353 @@ fun panel_opts(c: Conf, out: Str) -> Str [
     end o
 ]
 
+fun panel2_on(c: Conf) -> Bool [
+    end cget_b(c.clone(), "panel2.enabled")
+]
+
+fun panel2_h(c: Conf) -> Int [
+    end iclamp(cget_i(c.clone(), "panel2.height"), 24, 80)
+]
+
+fun panel2_opts(c: Conf, out: Str) -> Str [
+    let edge = "bottom"
+    if cget(c.clone(), "panel2.position") == "top" [
+        edge = "top"
+    ]
+    let m = panel_m(c.clone())
+    let h = panel2_h(c.clone())
+    let margin = "0," + (m as Str) + "," + (m as Str) + "," + (m as Str)
+    if edge == "top" [
+        margin = (m as Str) + "," + (m as Str) + ",0," + (m as Str)
+    ]
+    let o = layer_opts("top", edge + ",left,right", h + m * 2, margin, "none", "hwde-panel2") + ";fill_w=1"
+    if out != "" [
+        o = o + ";output=" + out
+    ]
+    end o
+]
+
+!! ---------------------------------------------------------------- dok
+fun dock_on(c: Conf) -> Bool [
+    end cget_b(c.clone(), "dock.enabled")
+]
+
+fun dock_size(c: Conf) -> Int [
+    end iclamp(cget_i(c.clone(), "dock.size"), 28, 96)
+]
+
+fun first_word(s: Str) -> Str [
+    let t = trim(s)
+    let sp = s_find(t.clone(), " ")
+    if sp > 0 [
+        t = s_sub(t.clone(), 0, sp)
+    ]
+    let parts = s_split(t.clone(), "/")
+    end gui_lower(parts[parts.len() - 1].clone())
+]
+
+fun dock_load(c: Conf) -> List<AppEntry> [
+    let out: List<AppEntry> = []
+    let want = s_split(cget(c.clone(), "dock.apps"), ",")
+    if want.len() == 0 [
+        end out
+    ]
+    let apps = apps_load()
+    let i = 0
+    while i < want.len() [
+        let w = gui_lower(trim(want[i].clone()))
+        if w != "" [
+            let found = false
+            let k = 0
+            while k < apps.len() and not found [
+                let a = apps[k].clone()
+                if gui_lower(a.name.clone()) == w or first_word(a.exec.clone()) == w [
+                    out.push(a)
+                    found = true
+                ]
+                k = k + 1
+            ]
+            if not found [
+                out.push(AppEntry(w.clone(), w.clone(), w.clone(), ""))
+            ]
+        ]
+        i = i + 1
+    ]
+    end out
+]
+
+fun dock_task_for(tasks: List<TopLevel>, a: AppEntry) -> Int [
+    let key = first_word(a.exec.clone())
+    let name = gui_lower(a.name.clone())
+    let i = 0
+    while i < tasks.len() [
+        let id = gui_lower(tasks[i].app_id.clone())
+        if id != "" and (id == key or id == name or s_find(id.clone(), key.clone()) >= 0) [
+            end tasks[i].handle
+        ]
+        i = i + 1
+    ]
+    end -1
+]
+
+fun dock_cell(s: Shell, icon_name: Str, label: Str, msg: Str, running: Bool, active: Bool) -> Element [
+    let sz = dock_size(s.c.clone())
+    let f = hw_icon_find(icon_name, sz, icon_theme_pref(s.c.clone()), "")
+    let inner = avatar(initial_of(label.clone()), sz as Float, s.th.clone())
+    if f != "" [
+        inner = icon_image(f, sz as Float)
+    ]
+    let dot = space().size_px(5.0, 5.0)
+    if running [
+        let col = s.th.p.subtext
+        if active [
+            col = s.th.p.primary
+        ]
+        dot = container(space()).size_px(5.0, 5.0).radius(999.0).background(col)
+    ]
+    let cell = column([ inner, dot ]).spacing(3.0).align_x(1)
+    end tooltip(button_with(cell).on_press(msg).class("ghost").padding_xy(7.0, 6.0), label)
+]
+
+fun dock_cells_n(s: Shell) -> Int [
+    let n = s.dock.len()
+    if cget_b(s.c.clone(), "dock.show_running") [
+        let i = 0
+        while i < s.tasks.len() [
+            let known = false
+            let k = 0
+            while k < s.dock.len() [
+                if dock_task_for([ s.tasks[i].clone() ], s.dock[k].clone()) >= 0 [
+                    known = true
+                ]
+                k = k + 1
+            ]
+            if not known [
+                n = n + 1
+            ]
+            i = i + 1
+        ]
+    ]
+    end n
+]
+
+fun dock_w(s: Shell) -> Int [
+    end dock_cells_n(s.clone()) * (dock_size(s.c.clone()) + 18) + 28
+]
+
+fun dock_h(c: Conf) -> Int [
+    end dock_size(c.clone()) + 34
+]
+
+fun dock_view(s: Shell) -> Element [
+    let cells: List<Element> = []
+    let i = 0
+    while i < s.dock.len() [
+        let a = s.dock[i].clone()
+        let h = dock_task_for(s.tasks.clone(), a.clone())
+        cells.push(dock_cell(s.clone(), a.icon.clone(), a.name.clone(), "dk:" + (i as Str), h >= 0, false))
+        i = i + 1
+    ]
+    if cget_b(s.c.clone(), "dock.show_running") [
+        let k = 0
+        while k < s.tasks.len() [
+            let t = s.tasks[k].clone()
+            let known = false
+            let j = 0
+            while j < s.dock.len() [
+                if dock_task_for([ t.clone() ], s.dock[j].clone()) >= 0 [
+                    known = true
+                ]
+                j = j + 1
+            ]
+            if not known [
+                let label = t.title.clone()
+                if label == "" [
+                    label = t.app_id.clone()
+                ]
+                cells.push(dock_cell(s.clone(), t.app_id.clone(), short_title(label, 30), "tl:" + (t.handle as Str), true, tl_has(t.clone(), "activated")))
+            ]
+            k = k + 1
+        ]
+    ]
+    let e = container(row(cells).spacing(2.0).align_y(1))
+    end e.padding_xy(10.0, 6.0).radius(s.th.radius_lg + 6.0).background(panel_bg(s.c.clone(), s.th.clone())).border(1.0, s.th.p.border).fill_all()
+]
+
+fun dock_opts_for(c: Conf) -> Str [
+    let edge = "bottom"
+    let mg = "0,0,8,0"
+    if cget(c.clone(), "dock.position") == "top" [
+        edge = "top"
+        mg = "8,0,0,0"
+    ]
+    end layer_opts("top", edge, 0, mg, "none", "hwde-dock")
+]
+
 !! ---------------------------------------------------------------- powiadomienia
-fun toast_card(n: Notif, th: Theme, c: Conf) -> Element [
-    let ic = "bell"
-    let head = row([ icon(ic).size(16.0).color(th.p.subtext), text(short_title(n.app.clone(), 26)).size(12.0).color(th.p.muted), space().fill_width(), icon("x").size(14.0).color(th.p.muted) ]).spacing(8.0).align_y(1).fill_width()
-    let kids: List<Element> = [ head ]
+fun toast_visible(s: Shell) -> List<Notif> [
+    let out: List<Notif> = []
+    let group = cget_b(s.c.clone(), "notify.group")
+    let i = 0
+    while i < s.notifs.len() [
+        let later = false
+        if group [
+            let k = i + 1
+            while k < s.notifs.len() [
+                if s.notifs[k].app == s.notifs[i].app [
+                    later = true
+                ]
+                k = k + 1
+            ]
+        ]
+        if not later [
+            out.push(s.notifs[i].clone())
+        ]
+        i = i + 1
+    ]
+    end out
+]
+
+fun toast_group_n(s: Shell, app: Str) -> Int [
+    let n = 0
+    let i = 0
+    while i < s.notifs.len() [
+        if s.notifs[i].app == app [
+            n = n + 1
+        ]
+        i = i + 1
+    ]
+    end n
+]
+
+!! lista przyciskow akcji (poza "default"): [klucz, etykieta, klucz, etykieta...]
+fun toast_actions(n: Notif, c: Conf) -> List<Str> [
+    let out: List<Str> = []
+    if not cget_b(c.clone(), "notify.actions") or n.actions == "" [
+        end out
+    ]
+    let parts = s_split(n.actions.clone(), "~|~")
+    let i = 0
+    while i + 1 < parts.len() [
+        if parts[i] != "default" and parts[i + 1] != "" and out.len() < 6 [
+            out.push(parts[i].clone())
+            out.push(parts[i + 1].clone())
+        ]
+        i = i + 2
+    ]
+    end out
+]
+
+fun toast_has_default(n: Notif) -> Bool [
+    let parts = s_split(n.actions.clone(), "~|~")
+    let i = 0
+    while i + 1 < parts.len() [
+        if parts[i] == "default" [
+            end true
+        ]
+        i = i + 2
+    ]
+    end false
+]
+
+fun toast_card_h(n: Notif, c: Conf) -> Int [
+    let h = 100
+    if toast_actions(n.clone(), c.clone()).len() > 0 [
+        h = h + 40
+    ]
+    end h
+]
+
+fun toast_total_h(s: Shell) -> Int [
+    let vis = toast_visible(s.clone())
+    let h = 24
+    let i = 0
+    while i < vis.len() [
+        h = h + toast_card_h(vis[i].clone(), s.c.clone()) + 10
+        i = i + 1
+    ]
+    end h
+]
+
+fun toast_sig(s: Shell) -> Str [
+    let vis = toast_visible(s.clone())
+    end (vis.len() as Str) + "|" + (toast_total_h(s.clone()) as Str)
+]
+
+fun toast_card(n: Notif, th: Theme, c: Conf, cnt: Int) -> Element [
+    let f = n.image.clone()
+    if f == "" and n.icon != "" [
+        f = hw_icon_find(n.icon.clone(), 40, icon_theme_pref(c.clone()), "")
+    ]
+    if f == "" and n.desktop != "" [
+        f = hw_icon_find(n.desktop.clone(), 40, icon_theme_pref(c.clone()), "")
+    ]
+    if f == "" [
+        f = hw_icon_find(gui_lower(n.app.clone()), 40, icon_theme_pref(c.clone()), "")
+    ]
+    let lead = container(icon("bell").size(20.0).color(th.p.subtext)).center().size_px(40.0, 40.0)
+    if f != "" [
+        lead = image(f).size_px(40.0, 40.0).fit_cover().radius(8.0)
+    ]
+    let appline = short_title(n.app.clone(), 26)
+    if cnt > 1 [
+        appline = appline + "  +" + ((cnt - 1) as Str)
+    ]
     let ttl = text(n.title.clone()).bold().size(14.0).fill_width()
     if n.urg >= 2 [
         ttl = ttl.color(th.p.danger)
     ]
-    kids.push(ttl)
+    let col: List<Element> = [ text(appline).size(12.0).color(th.p.muted), ttl ]
     if n.body != "" [
-        kids.push(text(short_title(n.body.clone(), 160)).size(13.0).color(th.p.subtext).fill_width())
+        col.push(text(short_title(n.body.clone(), 160)).size(13.0).color(th.p.subtext).fill_width())
     ]
-    let box = column(kids).spacing(5.0).fill_width()
+    let msg = "nd:" + (n.id as Str)
+    if toast_has_default(n.clone()) [
+        msg = "nf:" + (n.id as Str)
+    ]
+    let content = row([ lead, column(col).spacing(3.0).fill_width() ]).spacing(12.0).align_y(0).fill_width()
+    let main = button_with(content).on_press(msg).class("ghost").padding(0.0).fill_width()
+    let kids: List<Element> = [ row([ main, button("").with_icon("x").on_press("nd:" + (n.id as Str)).class("ghost icon") ]).spacing(4.0).align_y(0).fill_width() ]
+    let acts = toast_actions(n.clone(), c.clone())
+    if acts.len() > 0 [
+        let btns: List<Element> = []
+        let i = 0
+        while i + 1 < acts.len() [
+            btns.push(button(short_title(acts[i + 1].clone(), 18)).on_press("na:" + (n.id as Str) + ":" + acts[i]).padding_xy(12.0, 6.0))
+            i = i + 2
+        ]
+        kids.push(row(btns).spacing(8.0))
+    ]
+    let box = column(kids).spacing(8.0).fill_width()
     let card = container(box)
     card.class = "card"
-    let card2 = card.padding(14.0).radius(th.radius + 2.0).background(th.p.surface).border(1.0, th.p.border).shadow(24.0, 8.0, th.p.shadow).width(fixed(360.0))
-    end button_with(card2).on_press("nd:" + (n.id as Str)).class("ghost").padding(0.0)
+    end card.padding(14.0).radius(th.radius + 2.0).background(th.p.surface).border(1.0, th.p.border).shadow(24.0, 8.0, th.p.shadow).width(fixed(360.0))
 ]
 
 fun toasts_view(s: Shell) -> Element [
     let kids: List<Element> = []
+    let vis = toast_visible(s.clone())
     let i = 0
-    while i < s.notifs.len() [
-        kids.push(toast_card(s.notifs[i].clone(), s.th.clone(), s.c.clone()))
+    while i < vis.len() [
+        kids.push(toast_card(vis[i].clone(), s.th.clone(), s.c.clone(), toast_group_n(s.clone(), vis[i].app.clone())))
         i = i + 1
     ]
     end column(kids).spacing(10.0).padding(12.0)
 ]
 
-fun toast_h(n: Int) -> Int [
-    end n * 118 + 24
+fun toast_h(s: Shell) -> Int [
+    end toast_total_h(s.clone())
 ]
 
 fun toasts_update(s: Shell, now: Int) -> Shell [
     let n = s.clone()
+    let played = false
     let lines = hw_notif_poll()
     let i = 0
     while i < lines.len() [
         let p = s_split(lines[i].clone(), "\t")
         if p[0] == "n" and p.len() >= 8 [
-            if cget_b(n.c.clone(), "notify.enabled") and not cget_b(n.c.clone(), "notify.dnd") [
+            if cget_b(n.c.clone(), "notify.enabled") [
                 let id = parse_i(p[1].clone())
                 let life = cget_i(n.c.clone(), "notify.timeout") * 1000
                 let tmo = parse_i(p[7].clone())
@@ -261,37 +756,63 @@ fun toasts_update(s: Shell, now: Int) -> Shell [
                 if urg >= 2 [
                     life = 0
                 ]
-                let ttl = p[4].clone()
+                let ttl = markup_plain(p[4].clone())
                 if ttl == "" [
                     ttl = p[2].clone()
                 ]
-                let item = Notif(id, p[2].clone(), ttl, p[5].clone(), urg, now, life)
-                let out: List<Notif> = []
-                let found = false
-                let k = 0
-                while k < n.notifs.len() [
-                    if n.notifs[k].id == id [
-                        out.push(item.clone())
-                        found = true
-                    ] else [
-                        out.push(n.notifs[k].clone())
+                let body = markup_plain(p[5].clone())
+                let acts = ""
+                let img = ""
+                let desk = ""
+                let transient = false
+                if p.len() >= 13 [
+                    acts = p[8].clone()
+                    img = p[9].clone()
+                    desk = p[10].clone()
+                    transient = p[12] == "1"
+                ]
+                if cget_b(n.c.clone(), "notify.history") and not transient [
+                    nh_add(hw_epoch_ms(), p[2].clone(), ttl.clone(), body.clone(), p[3].clone(), urg, cget_i(n.c.clone(), "notify.history_max"))
+                    n.unread = n.unread + 1
+                ]
+                if urg >= 2 [
+                    speak(n.c.clone(), ttl + ". " + body)
+                ] elif not cget_b(n.c.clone(), "notify.dnd") [
+                    speak(n.c.clone(), ttl + ". " + body)
+                ]
+                if urg >= 2 or not cget_b(n.c.clone(), "notify.dnd") [
+                    if not played and not cget_b(n.c.clone(), "notify.dnd") [
+                        notif_sound(n.c.clone(), urg)
+                        played = true
                     ]
-                    k = k + 1
-                ]
-                if not found [
-                    out.push(item)
-                ]
-                let maxn = iclamp(cget_i(n.c.clone(), "notify.max"), 1, 8)
-                while out.len() > maxn [
-                    let rest: List<Notif> = []
-                    let r = 1
-                    while r < out.len() [
-                        rest.push(out[r].clone())
-                        r = r + 1
+                    let item = Notif(id, p[2].clone(), ttl, body, urg, now, life, p[3].clone(), img, acts, desk)
+                    let out: List<Notif> = []
+                    let found = false
+                    let k = 0
+                    while k < n.notifs.len() [
+                        if n.notifs[k].id == id [
+                            out.push(item.clone())
+                            found = true
+                        ] else [
+                            out.push(n.notifs[k].clone())
+                        ]
+                        k = k + 1
                     ]
-                    out = rest
+                    if not found [
+                        out.push(item)
+                    ]
+                    let maxn = iclamp(cget_i(n.c.clone(), "notify.max"), 1, 8)
+                    while out.len() > maxn [
+                        let rest: List<Notif> = []
+                        let r = 1
+                        while r < out.len() [
+                            rest.push(out[r].clone())
+                            r = r + 1
+                        ]
+                        out = rest
+                    ]
+                    n.notifs = out
                 ]
-                n.notifs = out
             ]
         ]
         if p[0] == "c" and p.len() >= 2 [
@@ -333,6 +854,11 @@ fun notif_remove(s: Shell, id: Int, reason: Int) -> Shell [
     end n
 ]
 
+!! zapis listy ikon traya dla procesu popupu (popup nie ma wlasnego watchera)
+fun tray_snapshot_write() [
+    gui_write_file(hw_run_dir() + "/hwde-tray.list", join_strs(hw_tray_list(), "\n") + "\n")
+]
+
 !! ---------------------------------------------------------------- aktualizacja stanu
 fun shell_update(s: Shell, m: Message) -> Shell [
     let n = s.clone()
@@ -349,6 +875,38 @@ fun shell_update(s: Shell, m: Message) -> Shell [
         ]
         if n.ticks % 20 == 0 [
             n.net = net_get()
+        ]
+        n.desk = desk_get()
+        if n.ticks % 2 == 0 [
+            n.media = media_info(n.c.clone())
+        ]
+        if n.ticks % iclamp(cget_i(n.c.clone(), "widgets.sensors_interval"), 1, 30) == 0 [
+            let cs = cpu_sample()
+            n.cpu = cpu_percent(n.cpu_total, n.cpu_idle, cs[0], cs[1])
+            n.cpu_total = cs[0]
+            n.cpu_idle = cs[1]
+            n.mem = mem_percent()
+            n.temp = temp_celsius()
+        ]
+        if n.ticks % 3 == 0 [
+            n.unread = nh_unread()
+        ]
+        if n.ticks % 8 == 0 [
+            n.warned = battery_check(n.c.clone(), n.bat, n.charging, n.warned)
+        ]
+        let lc = lid_closed()
+        if lc and not n.lid [
+            let act = lid_action_now(n.c.clone())
+            if act != "logind" [
+                power_do(act)
+            ]
+        ]
+        n.lid = lc
+    ]
+    if m.id == "weather" and m.flag [
+        let w = trim(m.text.clone())
+        if slen(w.clone()) > 0 and slen(w.clone()) < 48 and not s_starts(w.clone(), "<") and s_find(w.clone(), "Unknown") < 0 [
+            n.weather = w
         ]
     ]
     let h = tl_handle_of(m)
@@ -376,12 +934,84 @@ fun shell_update(s: Shell, m: Message) -> Shell [
     if s_starts(m.id.clone(), "nd:") [
         n = notif_remove(n.clone(), parse_i(s_sub(m.id.clone(), 3, slen(m.id.clone()))), 2)
     ]
+    if s_starts(m.id.clone(), "nf:") [
+        let nid = parse_i(s_sub(m.id.clone(), 3, slen(m.id.clone())))
+        hw_notif_action(nid, "default")
+        n = notif_remove(n.clone(), nid, 2)
+    ]
+    if s_starts(m.id.clone(), "na:") [
+        let rest = s_sub(m.id.clone(), 3, slen(m.id.clone()))
+        let cp = s_find(rest.clone(), ":")
+        if cp > 0 [
+            let nid2 = parse_i(s_sub(rest.clone(), 0, cp))
+            hw_notif_action(nid2, s_sub(rest.clone(), cp + 1, slen(rest.clone())))
+            n = notif_remove(n.clone(), nid2, 2)
+        ]
+    ]
+    if s_starts(m.id.clone(), "tray:") [
+        let tkey = s_sub(m.id.clone(), 5, slen(m.id.clone()))
+        let meth = "Activate"
+        if cget(n.c.clone(), "panel.tray_click") == "menu" [
+            meth = "ContextMenu"
+        ]
+        let px = 0
+        let py = panel_h(n.c.clone()) + panel_m(n.c.clone()) * 2
+        if n.outputs.len() > 0 [
+            px = n.outputs[0].w - 80
+        ]
+        hw_tray_call(tkey, meth, px, py)
+    ]
+    if m.id == "traymenu" [
+        tray_snapshot_write()
+        gui_spawn(hw_self(), ["popup", "tray"])
+    ]
+    if m.id == "notifs" [
+        gui_spawn(hw_self(), ["popup", "notifications"])
+    ]
+    if m.id == "clipboard" [
+        gui_spawn(hw_self(), ["popup", "clipboard"])
+    ]
+    if m.id == "overview" [
+        gui_spawn(hw_self(), ["popup", "overview"])
+    ]
+    if m.id == "m_prev" [
+        media_cmd(n.c.clone(), "previous")
+        n.media = media_info(n.c.clone())
+    ]
+    if m.id == "m_pp" [
+        media_cmd(n.c.clone(), "play-pause")
+        hw_sleep_ms(80)
+        n.media = media_info(n.c.clone())
+    ]
+    if m.id == "m_next" [
+        media_cmd(n.c.clone(), "next")
+        n.media = media_info(n.c.clone())
+    ]
+    if s_starts(m.id.clone(), "desk:") [
+        let dn = parse_i(s_sub(m.id.clone(), 5, slen(m.id.clone())))
+        desk_go(dn)
+        n.desk = dn
+    ]
+    if s_starts(m.id.clone(), "dk:") [
+        let di = parse_i(s_sub(m.id.clone(), 3, slen(m.id.clone())))
+        if di >= 0 and di < n.dock.len() [
+            let dh = dock_task_for(n.tasks.clone(), n.dock[di].clone())
+            if dh >= 0 [
+                toplevel_action(dh, "activate")
+            ] else [
+                app_launch(n.dock[di].exec.clone())
+            ]
+        ]
+    ]
     end n
 ]
 
 !! ---------------------------------------------------------------- petla glowna
 fun geom_key(s: Shell) -> Str [
     let k = panel_opts(s.c.clone(), "") + "|" + cget(s.c.clone(), "wallpaper.mode") + "|" + b01(s.wimg)
+    if panel2_on(s.c.clone()) [
+        k = k + "|p2|" + panel2_opts(s.c.clone(), "")
+    ]
     let i = 0
     while i < s.outputs.len() [
         k = k + "|" + s.outputs[i].name
@@ -424,6 +1054,10 @@ fun run_shell() [
     if nstate == 0 [
         log("inny demon powiadomien juz dziala")
     ]
+    let tstate = hw_tray_start()
+    if tstate == 0 [
+        log("inny StatusNotifierWatcher juz dziala - tray wylaczony")
+    ]
     let idle_min = cget_i(s.c.clone(), "lock.timeout")
     if idle_min > 0 [
         gui_idle_watch(idle_min * 60000)
@@ -435,23 +1069,36 @@ fun run_shell() [
     let wins: List<Win> = []
     let gkey = ""
     let toast_win = -1
-    let toast_n = 0
-    s.wimg = wall_is_image(s.c.clone())
-    let wsig = wall_sig(s.c.clone())
+    let toast_key = ""
+    let dock_win = -1
+    let dock_key = ""
+    s.dock = dock_load(s.c.clone())
+    s.desk = desk_get()
+    let wc = desk_wall_conf(s.c.clone(), s.desk)
+    s.wimg = wall_is_image(wc.clone())
+    let wsig = wall_sig(wc.clone()) + "|d" + (s.desk as Str)
     let wchk = gui_now_ms()
-    wall_apply_image(s.c.clone())
+    wall_apply_image(wc.clone())
+    lid_inhibit_sync(s.c.clone())
+    conf_error_notify(s.c.clone())
+    let weather_at = -1000000
+    let last_net = ""
     while app.running() [
-        !! przeladowanie konfiguracji
+        !! przeladowanie konfiguracji (takze zmiana profilu)
         let stamp = conf_mtime_sum()
         if stamp != s.stamp [
-            let nc = conf_load()
+            let nc = conf_live()
             s.c = nc.clone()
             s.th = hw_theme(nc.clone())
             s.stamp = stamp
+            s.dock = dock_load(nc.clone())
             app.set_theme(s.th.clone())
             app.set_css(hw_css(nc.clone(), s.th.clone()))
+            lid_inhibit_sync(nc.clone())
+            conf_error_notify(nc.clone())
+            weather_at = -1000000
         ]
-        !! raz na sekunde: motyw "auto" (dzien/noc), pokaz slajdow i zmiana tapety
+        !! raz na sekunde: motyw "auto" (dzien/noc), pokaz slajdow, tapeta (takze per pulpit), profile
         let tnow = gui_now_ms()
         if tnow - wchk >= 1000 [
             wchk = tnow
@@ -460,12 +1107,28 @@ fun run_shell() [
                 app.set_theme(s.th.clone())
                 app.set_css(hw_css(s.c.clone(), s.th.clone()))
             ]
-            wall_tick(s.c.clone())
-            let nsig = wall_sig(s.c.clone())
+            let wc2 = desk_wall_conf(s.c.clone(), s.desk)
+            wall_tick(wc2.clone())
+            let nsig = wall_sig(wc2.clone()) + "|d" + (s.desk as Str)
             if nsig != wsig [
                 wsig = nsig
-                s.wimg = wall_is_image(s.c.clone())
-                wall_apply_image(s.c.clone())
+                s.wimg = wall_is_image(wc2.clone())
+                wall_apply_image(wc2.clone())
+            ]
+            if s.net.name != last_net [
+                last_net = s.net.name.clone()
+            ]
+            if s.ticks % 15 == 0 [
+                if profile_autoswitch(s.c.clone(), shell_outputs(s.clone()), s.net.name.clone()) [
+                    s.stamp = -1
+                ]
+            ]
+            if weather_enabled(s.c.clone()) [
+                let every = iclamp(cget_i(s.c.clone(), "widgets.weather_interval"), 5, 720) * 60000
+                if tnow - weather_at >= every [
+                    weather_at = tnow
+                    app.task_http_get("weather", weather_url(s.c.clone()))
+                ]
             ]
         ]
         !! okna paneli i tapet - przy zmianie geometrii/monitorow otwieramy od nowa
@@ -496,6 +1159,12 @@ fun run_shell() [
                     if bid >= 0 [
                         wins.push(Win(bid, "bar", outs[k].clone()))
                     ]
+                    if panel2_on(s.c.clone()) [
+                        let b2 = app.open_window("layer", "panel2", 0, panel2_h(s.c.clone()), panel2_opts(s.c.clone(), outs[k].clone()))
+                        if b2 >= 0 [
+                            wins.push(Win(b2, "bar2", outs[k].clone()))
+                        ]
+                    ]
                     k = k + 1
                 ]
             ]
@@ -503,13 +1172,14 @@ fun run_shell() [
         !! okno powiadomien
         let now = gui_now_ms()
         s = toasts_update(s.clone(), now)
-        if s.notifs.len() != toast_n [
+        let tk = toast_sig(s.clone())
+        if tk != toast_key [
             if toast_win >= 0 [
                 app.close_window(toast_win)
                 toast_win = -1
             ]
-            toast_n = s.notifs.len()
-            if toast_n > 0 [
+            toast_key = tk
+            if s.notifs.len() > 0 [
                 let top = panel_h(s.c.clone()) + panel_m(s.c.clone()) * 2
                 let right = 8
                 let edge = "top,right"
@@ -518,7 +1188,22 @@ fun run_shell() [
                     edge = "bottom,right"
                     mg = "0," + (right as Str) + "," + (top as Str) + ",0"
                 ]
-                toast_win = app.open_window("layer", "notifications", 384, toast_h(toast_n), layer_opts("overlay", edge, 0, mg, "none", "hwde-notify"))
+                toast_win = app.open_window("layer", "notifications", 384, toast_h(s.clone()), layer_opts("overlay", edge, 0, mg, "none", "hwde-notify"))
+            ]
+        ]
+        !! dok (osobne okno - otwierane od nowa tylko gdy zmieni sie jego szerokosc/konfiguracja)
+        let dk = "off"
+        if dock_on(s.c.clone()) [
+            dk = (dock_w(s.clone()) as Str) + "|" + dock_opts_for(s.c.clone()) + "|" + (dock_size(s.c.clone()) as Str)
+        ]
+        if dk != dock_key [
+            if dock_win >= 0 [
+                app.close_window(dock_win)
+                dock_win = -1
+            ]
+            dock_key = dk
+            if dock_on(s.c.clone()) and (s.dock.len() > 0 or cget_b(s.c.clone(), "dock.show_running")) [
+                dock_win = app.open_window("layer", "dock", dock_w(s.clone()), dock_h(s.c.clone()), dock_opts_for(s.c.clone()))
             ]
         ]
         let uis: List<Element> = []
@@ -527,10 +1212,16 @@ fun run_shell() [
             if id == toast_win [
                 e = toasts_view(s.clone())
             ]
+            if id == dock_win [
+                e = dock_view(s.clone())
+            ]
             let w = 0
             while w < wins.len() [
                 if wins[w].id == id and wins[w].kind == "wall" [
-                    e = wall_view(s.c.clone(), s.th.clone())
+                    e = wall_view(desk_wall_conf(s.c.clone(), s.desk), s.th.clone())
+                ]
+                if wins[w].id == id and wins[w].kind == "bar2" [
+                    e = bar_view_for(s.clone(), "panel2", "hwde-panel2")
                 ]
                 w = w + 1
             ]
