@@ -32,10 +32,13 @@ struct SState [
 ]
 
 fun page_count() -> Int [
-    end 9
+    end 9 + ext_count()
 ]
 
 fun page_title(c: Conf, i: Int) -> Str [
+    if i >= 9 [
+        end ext_title(c.clone(), i)
+    ]
     if i == 0 [
         end tr(c.clone(), "Wygląd", "Appearance")
     ]
@@ -64,6 +67,9 @@ fun page_title(c: Conf, i: Int) -> Str [
 ]
 
 fun page_icon(i: Int) -> Str [
+    if i >= 9 [
+        end ext_icon(i)
+    ]
     let ic = ["sun", "image", "layout-grid", "maximize", "sliders-horizontal", "monitor", "bell", "terminal", "info"]
     end ic[iclamp(i, 0, 8)].clone()
 ]
@@ -109,7 +115,7 @@ fun enum_vals(key: Str) -> List<Str> [
     if key == "display.scale" [
         end ["1", "1.25", "1.5", "1.75", "2"]
     ]
-    end []
+    end ext_enum_vals(key)
 ]
 
 fun enum_label(c: Conf, key: Str, v: Str) -> Str [
@@ -206,7 +212,7 @@ fun enum_label(c: Conf, key: Str, v: Str) -> Str [
     if key == "display.scale" [
         end (parse_f(v) * 100.0) as Int as Str + "%"
     ]
-    end v
+    end ext_enum_label(c.clone(), key.clone(), v.clone())
 ]
 
 fun enum_labels(c: Conf, key: Str) -> List<Str> [
@@ -499,8 +505,8 @@ fun page_display(s: SState) -> Element [
 fun page_notify(s: SState) -> Element [
     let c = s.c.clone()
     let th = s.th.clone()
-    let a: List<Element> = [ r_toggle(s.clone(), tr(c.clone(), "Powiadomienia", "Notifications"), tr(c.clone(), "Wbudowany demon org.freedesktop.Notifications", "Built-in org.freedesktop.Notifications daemon"), "notify.enabled"), r_toggle(s.clone(), tr(c.clone(), "Nie przeszkadzać", "Do not disturb"), "", "notify.dnd"), r_slider(s.clone(), tr(c.clone(), "Czas wyświetlania", "Display time"), "", "notify.timeout", 2.0, 20.0, " s"), r_slider(s.clone(), tr(c.clone(), "Maks. jednocześnie", "Max. at once"), "", "notify.max", 1.0, 8.0, "") ]
-    let b: List<Element> = [ r_pick(s.clone(), tr(c.clone(), "Zablokuj po bezczynności", "Lock after idle"), tr(c.clone(), "Zmiana działa po restarcie powłoki", "Applies after the shell restarts"), "lock.timeout"), r_pick(s.clone(), tr(c.clone(), "Wyłącz ekran po bezczynności", "Turn screen off after idle"), tr(c.clone(), "Wymaga programu wlopm", "Requires wlopm"), "lock.screen_off") ]
+    let a: List<Element> = [ r_toggle(s.clone(), tr(c.clone(), "Powiadomienia", "Notifications"), tr(c.clone(), "Wbudowany demon org.freedesktop.Notifications", "Built-in org.freedesktop.Notifications daemon"), "notify.enabled"), r_toggle(s.clone(), tr(c.clone(), "Nie przeszkadzać", "Do not disturb"), "", "notify.dnd"), r_slider(s.clone(), tr(c.clone(), "Czas wyświetlania", "Display time"), "", "notify.timeout", 2.0, 20.0, " s"), r_slider(s.clone(), tr(c.clone(), "Maks. jednocześnie", "Max. at once"), "", "notify.max", 1.0, 8.0, ""), r_toggle(s.clone(), tr(c.clone(), "Historia powiadomień", "Notification history"), tr(c.clone(), "Centrum powiadomień: skrót Super+N", "Notification center: Super+N"), "notify.history"), r_toggle(s.clone(), tr(c.clone(), "Grupuj według aplikacji", "Group by app"), "", "notify.group"), r_toggle(s.clone(), tr(c.clone(), "Przyciski akcji", "Action buttons"), "", "notify.actions"), r_toggle(s.clone(), tr(c.clone(), "Dźwięk powiadomień", "Notification sound"), tr(c.clone(), "wyciszany w trybie „nie przeszkadzać”; paplay/canberra-gtk-play", "muted in “do not disturb”; paplay/canberra-gtk-play"), "notify.sound"), r_text(s.clone(), tr(c.clone(), "Własny plik dźwięku", "Custom sound file"), tr(c.clone(), "puste = dźwięk z motywu freedesktop", "empty = freedesktop theme sound"), "notify.sound_file", "/usr/share/sounds/freedesktop/stereo/message.oga") ]
+    let b: List<Element> = [ r_pick(s.clone(), tr(c.clone(), "Zablokuj po bezczynności", "Lock after idle"), tr(c.clone(), "Zmiana działa po restarcie powłoki", "Applies after the shell restarts"), "lock.timeout"), r_pick(s.clone(), tr(c.clone(), "Wyłącz ekran po bezczynności", "Turn screen off after idle"), tr(c.clone(), "Wymaga programu wlopm", "Requires wlopm"), "lock.screen_off"), r_toggle(s.clone(), tr(c.clone(), "Czytnik linii papilarnych", "Fingerprint reader"), tr(c.clone(), "wymaga fprintd i zapisanego odcisku", "needs fprintd and an enrolled fingerprint"), "lock.fingerprint"), r_pick(s.clone(), tr(c.clone(), "Powiadomienia na blokadzie", "Notifications on lock screen"), "", "lock.notifications"), r_toggle(s.clone(), tr(c.clone(), "Multimedia na blokadzie", "Media on lock screen"), "", "lock.media") ]
     end column([ page_head(s.clone(), 6), group(th.clone(), tr(c.clone(), "Powiadomienia", "Notifications"), a), group(th.clone(), tr(c.clone(), "Blokada ekranu", "Screen lock"), b) ]).spacing(20.0).fill_width()
 ]
 
@@ -535,6 +541,12 @@ fun page_apps(s: SState) -> Element [
     ]
     let add = row([ text_input(tr(c.clone(), "Skrót, np. W-t", "Shortcut, e.g. W-t"), s.new_key.clone()).id("new_key").on_input("nk").width(fixed(190.0)), text_input(tr(c.clone(), "exec:polecenie lub action:Nazwa", "exec:command or action:Name"), s.new_cmd.clone()).id("new_cmd").on_input("nc").on_submit("kadd").fill_width(), button(tr(c.clone(), "Dodaj", "Add")).with_icon("plus").on_press("kadd").class("primary") ]).spacing(10.0).align_y(1).padding_xy(16.0, 10.0).fill_width()
     rows.push(add)
+    let conf_rows = key_conflicts(c.clone())
+    let ci = 0
+    while ci < conf_rows.len() [
+        rows.push(text(tr(c.clone(), "Konflikt skrótów: ", "Shortcut conflict: ") + conf_rows[ci]).size(13.0).color(th.p.danger).padding_xy(16.0, 6.0))
+        ci = ci + 1
+    ]
     let auto: List<Element> = []
     let autos = list_keys(c.clone(), "autostart.")
     let k = 0
@@ -642,6 +654,12 @@ fun search_view(s: SState) -> Element [
     let q = gui_upper(trim(s.query.clone()))
     let rows: List<Element> = []
     let idx = search_index()
+    let extra = ext_search_index()
+    let xi = 0
+    while xi < extra.len() [
+        idx.push(extra[xi].clone())
+        xi = xi + 1
+    ]
     let i = 0
     while i < idx.len() [
         let p = s_split(idx[i].clone(), "|")
@@ -703,7 +721,7 @@ fun settings_view(s: SState) -> Element [
         items.push(b)
         i = i + 1
     ]
-    let side = container(column(items).spacing(2.0).fill_width()).width(fixed(240.0)).fill_height().padding(10.0).background(th.p.surface)
+    let side = container(scrollable(column(items).spacing(2.0).fill_width())).width(fixed(240.0)).fill_height().padding(10.0).background(th.p.surface)
     let page = page_system(s.clone())
     if s.page == 0 [
         page = page_appearance(s.clone())
@@ -728,6 +746,9 @@ fun settings_view(s: SState) -> Element [
     ]
     if s.page == 7 [
         page = page_apps(s.clone())
+    ]
+    if s.page >= 9 [
+        page = ext_page(s.clone(), s.page)
     ]
     if slen(trim(s.query.clone())) > 0 [
         page = search_view(s.clone())
@@ -1000,6 +1021,9 @@ fun settings_update(s: SState, m: Message, now: Int) -> SState [
             n.confirm = true
         ]
     ]
+    if ext_update(n, m, now) [
+        changed = true
+    ]
     if changed [
         conf_save(n.c.clone())
         n.th = hw_theme(n.c.clone())
@@ -1026,11 +1050,11 @@ fun run_settings() [
     let s = SState(c, th, 0, -1, outs, vol_get(), vol_muted(), bright_get(), "", "", "", false, "", "", wall_list(c.clone()), 0, cursor_themes(), conf_backups())
     while app.running() [
         let old_theme = s.th.name.clone()
-        let old_key = cget(s.c.clone(), "appearance.accent") + cget(s.c.clone(), "appearance.radius") + cget(s.c.clone(), "appearance.font_scale") + cget(s.c.clone(), "appearance.animations")
+        let old_key = cget(s.c.clone(), "appearance.accent") + cget(s.c.clone(), "appearance.radius") + cget(s.c.clone(), "appearance.font_scale") + cget(s.c.clone(), "appearance.animations") + cget(s.c.clone(), "appearance.contrast") + cget(s.c.clone(), "appearance.reduce_motion")
         for m in app.frame1(settings_view(s.clone())) [
             s = settings_update(s.clone(), m, gui_now_ms())
         ]
-        let new_key = cget(s.c.clone(), "appearance.accent") + cget(s.c.clone(), "appearance.radius") + cget(s.c.clone(), "appearance.font_scale") + cget(s.c.clone(), "appearance.animations")
+        let new_key = cget(s.c.clone(), "appearance.accent") + cget(s.c.clone(), "appearance.radius") + cget(s.c.clone(), "appearance.font_scale") + cget(s.c.clone(), "appearance.animations") + cget(s.c.clone(), "appearance.contrast") + cget(s.c.clone(), "appearance.reduce_motion")
         if s.th.name != old_theme or new_key != old_key [
             app.set_theme(s.th.clone())
             app.set_css(hw_css(s.c.clone(), s.th.clone()))
