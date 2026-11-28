@@ -1,0 +1,602 @@
+get <bit:gui>
+include <sys>
+include <conf>
+include <sysinfo>
+include <popups>
+
+!! ============================================================================
+!! Okienka: Wi-Fi (nmcli), Bluetooth (bluetoothctl), Dzwiek (pactl: urzadzenia
+!! wyjscia/wejscia i glosnosc kazdej aplikacji). Dzialaja tez z PipeWire, o ile
+!! jest pipewire-pulse (pactl). Dlugie operacje (laczenie) ida w tle (app.task_run).
+!! ============================================================================
+
+!! ---------------------------------------------------------------- Wi-Fi
+struct WifiNet [
+    ssid: Str,
+    signal: Int,
+    sec: Str,
+    active: Bool
+]
+
+fun wifi_known() -> List<Str> [
+    let out: List<Str> = []
+    let lines = s_split(gui_run("nmcli", ["-t", "-f", "NAME", "connection", "show"]), "\n")
+    let i = 0
+    while i < lines.len() [
+        if trim(lines[i].clone()) != "" [
+            out.push(trim(lines[i].clone()))
+        ]
+        i = i + 1
+    ]
+    end out
+]
+
+fun wifi_list() -> List<WifiNet> [
+    let out: List<WifiNet> = []
+    let raw = gui_run("nmcli", ["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list"])
+    let lines = s_split(raw, "\n")
+    let i = 0
+    while i < lines.len() [
+        let ln = s_replace(lines[i].clone(), "\\:", "\x01")
+        let p = s_split(ln, ":")
+        if p.len() >= 4 [
+            let ssid = s_replace(p[1].clone(), "\x01", ":")
+            if ssid != "" [
+                let dup = false
+                let k = 0
+                while k < out.len() [
+                    if out[k].ssid == ssid [
+                        dup = true
+                        if p[0] == "*" [
+                            out[k].active = true
+                        ]
+                        if parse_i(p[2].clone()) > out[k].signal [
+                            out[k].signal = parse_i(p[2].clone())
+                        ]
+                    ]
+                    k = k + 1
+                ]
+                if not dup [
+                    out.push(WifiNet(ssid, parse_i(p[2].clone()), p[3].clone(), p[0] == "*"))
+                ]
+            ]
+        ]
+        i = i + 1
+    ]
+    !! najsilniejsze na gorze (sortowanie babelkowe po sygnale)
+    let n = out.len()
+    let x = 0
+    while x < n [
+        let y = 0
+        while y + 1 < n - x [
+            if out[y].signal < out[y + 1].signal [
+                let tmp = out[y].clone()
+                out[y] = out[y + 1].clone()
+                out[y + 1] = tmp
+            ]
+            y = y + 1
+        ]
+        x = x + 1
+    ]
+    end out
+]
+
+fun net_row(th: Theme, ic: Str, title: Str, sub: Str, right: Element, msg: Str, selected: Bool) -> Element [
+    let line = row([ icon(ic).size(18.0), column([ text(title).bold().size(13.0), text(sub).size(11.0).color(th.p.subtext) ]).spacing(1.0).fill_width(), right ]).spacing(12.0).align_y(1).fill_width()
+    let b = button_with(line).on_press(msg).class("ghost").fill_width().padding_xy(10.0, 8.0)
+    b.st.ax = 0
+    if selected [
+        b = b.background(with_alpha(th.p.text, 22))
+    ]
+    end b
+]
+
+fun wifi_ui(c: Conf, th: Theme, nets: List<WifiNet>, known: List<Str>, on: Bool, sel: Str, pw: Str, status: Str) -> Element [
+    let head = row([ text("Wi-Fi").bold().size(16.0).fill_width(), button("").with_icon("refresh-cw").on_press("rescan").class("ghost icon"), toggler("", on).on_toggle("wifi_toggle") ]).spacing(8.0).align_y(1).fill_width()
+    let kids: List<Element> = [ head ]
+    if status != "" [
+        kids.push(text(status).size(12.0).color(th.p.subtext).fill_width())
+    ]
+    if not on [
+        kids.push(text(tr(c.clone(), "Wi-Fi jest wyłączone", "Wi-Fi is off")).color(th.p.muted).padding(12.0))
+    ] else [
+        let rows: List<Element> = []
+        let i = 0
+        while i < nets.len() and i < 14 [
+            let n = nets[i].clone()
+            let sub = (n.signal as Str) + "%"
+            if n.sec != "" [
+                sub = sub + " · " + tr(c.clone(), "zabezpieczona", "secured")
+            ]
+            if list_has(known.clone(), n.ssid.clone()) [
+                sub = sub + " · " + tr(c.clone(), "zapisana", "saved")
+            ]
+            let right = text("").size(12.0)
+            if n.active [
+                right = icon("check").size(16.0).color(th.p.primary)
+            ]
+            rows.push(net_row(th.clone(), "wifi", n.ssid.clone(), sub, right, "w:" + n.ssid, n.ssid == sel))
+            if n.ssid == sel and not n.active and n.sec != "" and not list_has(known.clone(), n.ssid.clone()) [
+                let field = text_input(tr(c.clone(), "Hasło", "Password"), pw).id("wpw").secret().on_input("wpw").on_submit("wconnect").fill_width()
+                rows.push(row([ field, button(tr(c.clone(), "Połącz", "Connect")).on_press("wconnect").class("primary") ]).spacing(8.0).padding_xy(10.0, 4.0).fill_width())
+            ]
+            if n.active [
+                rows.push(row([ space().fill_width(), button(tr(c.clone(), "Rozłącz", "Disconnect")).on_press("wdown:" + n.ssid) ]).padding_xy(10.0, 2.0).fill_width())
+            ]
+            i = i + 1
+        ]
+        if nets.len() == 0 [
+            rows.push(text(tr(c.clone(), "Brak sieci - spróbuj odświeżyć", "No networks - try refreshing")).color(th.p.muted).padding(12.0))
+        ]
+        kids.push(container(scrollable(column(rows).spacing(2.0).fill_width())).height(fixed(360.0)).fill_width())
+    ]
+    kids.push(button(tr(c.clone(), "Ustawienia sieci…", "Network settings…")).on_press("nmedit").class("ghost"))
+    end column(kids).spacing(10.0).fill_width()
+]
+
+fun run_wifi_popup(c: Conf, th: Theme) [
+    let app = popup_app(c.clone())
+    let wid = app.open_window("layer", "hwde-popup2", 0, 0, overlay_opts("hwde-popup"))
+    if wid < 0 [
+        log("wymaga kompozytora z wlr-layer-shell")
+        end
+    ]
+    let nets = wifi_list()
+    let known = wifi_known()
+    let on = net_get().wifi_on
+    let sel = ""
+    let pw = ""
+    let status = ""
+    app.set_tick(4000)
+    while app.running() [
+        let ui = solid_card(wifi_ui(c.clone(), th.clone(), nets.clone(), known.clone(), on, sel.clone(), pw.clone(), status.clone()), th.clone(), 380.0)
+        let top = stack([ backdrop(false), place_top_right(ui, c.clone()) ])
+        for m in app.frame1(top) [
+            if m.id == "bg" [
+                app.quit()
+            ]
+            if m.id == "key" and m.text == "Escape" [
+                app.quit()
+            ]
+            if m.id == "tick" [
+                nets = wifi_list()
+            ]
+            if m.id == "wifi_toggle" [
+                wifi_set(m.flag)
+                on = m.flag
+                nets = wifi_list()
+            ]
+            if m.id == "rescan" [
+                status = tr(c.clone(), "Skanowanie…", "Scanning…")
+                app.task_run("wscan", "nmcli", ["device", "wifi", "rescan"])
+            ]
+            if m.id == "wscan" [
+                nets = wifi_list()
+                status = ""
+            ]
+            if s_starts(m.id.clone(), "w:") [
+                let ss = s_sub(m.id.clone(), 2, slen(m.id.clone()))
+                sel = ss.clone()
+                pw = ""
+                let secured = false
+                let q = 0
+                while q < nets.len() [
+                    if nets[q].ssid == ss and nets[q].sec != "" [
+                        secured = true
+                    ]
+                    q = q + 1
+                ]
+                if not secured or list_has(known.clone(), ss.clone()) [
+                    let active = false
+                    let q2 = 0
+                    while q2 < nets.len() [
+                        if nets[q2].ssid == ss and nets[q2].active [
+                            active = true
+                        ]
+                        q2 = q2 + 1
+                    ]
+                    if not active [
+                        status = tr(c.clone(), "Łączenie z ", "Connecting to ") + ss
+                        app.task_run("wdone", "nmcli", ["device", "wifi", "connect", ss.clone()])
+                    ]
+                ]
+            ]
+            if m.id == "wpw" [
+                pw = m.text.clone()
+            ]
+            if m.id == "wconnect" and sel != "" [
+                status = tr(c.clone(), "Łączenie z ", "Connecting to ") + sel
+                app.task_run("wdone", "nmcli", ["device", "wifi", "connect", sel.clone(), "password", pw.clone()])
+                pw = ""
+            ]
+            if m.id == "wdone" [
+                if m.flag [
+                    status = tr(c.clone(), "Połączono", "Connected")
+                    sel = ""
+                ] else [
+                    status = tr(c.clone(), "Nie udało się połączyć: ", "Could not connect: ") + short_title(trim(m.text2.clone()), 70)
+                ]
+                known = wifi_known()
+                nets = wifi_list()
+            ]
+            if s_starts(m.id.clone(), "wdown:") [
+                hw_status("nmcli", ["connection", "down", "id", s_sub(m.id.clone(), 6, slen(m.id.clone()))])
+                nets = wifi_list()
+            ]
+            if m.id == "nmedit" [
+                if hw_which("nm-connection-editor") [
+                    gui_spawn("nm-connection-editor", [])
+                ] else [
+                    sh(role_command(c.clone(), "terminal") + " -e nmtui")
+                ]
+                app.quit()
+            ]
+        ]
+    ]
+]
+
+!! ---------------------------------------------------------------- Bluetooth
+struct BtDev [
+    mac: Str,
+    name: Str,
+    connected: Bool,
+    paired: Bool
+]
+
+fun bt_parse(txt: Str) -> List<BtDev> [
+    let out: List<BtDev> = []
+    let lines = s_split(txt, "\n")
+    let i = 0
+    while i < lines.len() [
+        let ln = trim(lines[i].clone())
+        if s_starts(ln.clone(), "Device ") [
+            let rest = s_sub(ln.clone(), 7, slen(ln.clone()))
+            let sp = s_find(rest.clone(), " ")
+            if sp > 0 [
+                out.push(BtDev(s_sub(rest.clone(), 0, sp), trim(s_sub(rest.clone(), sp + 1, slen(rest.clone()))), false, false))
+            ]
+        ]
+        i = i + 1
+    ]
+    end out
+]
+
+fun bt_has(l: List<BtDev>, mac: Str) -> Bool [
+    let i = 0
+    while i < l.len() [
+        if l[i].mac == mac [
+            end true
+        ]
+        i = i + 1
+    ]
+    end false
+]
+
+fun bt_list() -> List<BtDev> [
+    let all = bt_parse(gui_run("bluetoothctl", ["devices"]))
+    let conn = bt_parse(gui_run("bluetoothctl", ["devices", "Connected"]))
+    let paired = bt_parse(gui_run("bluetoothctl", ["devices", "Paired"]))
+    let i = 0
+    while i < all.len() [
+        all[i].connected = bt_has(conn.clone(), all[i].mac.clone())
+        all[i].paired = bt_has(paired.clone(), all[i].mac.clone())
+        i = i + 1
+    ]
+    !! polaczone na gorze
+    let out: List<BtDev> = []
+    let a = 0
+    while a < all.len() [
+        if all[a].connected [
+            out.push(all[a].clone())
+        ]
+        a = a + 1
+    ]
+    let b = 0
+    while b < all.len() [
+        if not all[b].connected [
+            out.push(all[b].clone())
+        ]
+        b = b + 1
+    ]
+    end out
+]
+
+fun bt_ui(c: Conf, th: Theme, devs: List<BtDev>, on: Bool, status: Str) -> Element [
+    let head = row([ text("Bluetooth").bold().size(16.0).fill_width(), button("").with_icon("search").on_press("btscan").class("ghost icon"), toggler("", on).on_toggle("bt_toggle") ]).spacing(8.0).align_y(1).fill_width()
+    let kids: List<Element> = [ head ]
+    if status != "" [
+        kids.push(text(status).size(12.0).color(th.p.subtext).fill_width())
+    ]
+    if not on [
+        kids.push(text(tr(c.clone(), "Bluetooth jest wyłączony", "Bluetooth is off")).color(th.p.muted).padding(12.0))
+    ] else [
+        let rows: List<Element> = []
+        let i = 0
+        while i < devs.len() and i < 14 [
+            let d = devs[i].clone()
+            let sub = d.mac.clone()
+            if d.paired [
+                sub = sub + " · " + tr(c.clone(), "sparowane", "paired")
+            ]
+            let label = tr(c.clone(), "Połącz", "Connect")
+            if d.connected [
+                label = tr(c.clone(), "Rozłącz", "Disconnect")
+            ]
+            let right = button(label).on_press("btc:" + d.mac).class("ghost")
+            if d.connected [
+                right = button(label).on_press("btd:" + d.mac)
+            ]
+            rows.push(row([ icon("bluetooth").size(18.0).color(th.p.subtext), column([ text(short_title(d.name.clone(), 30)).bold().size(13.0), text(sub).size(11.0).color(th.p.subtext) ]).spacing(1.0).fill_width(), right ]).spacing(12.0).align_y(1).fill_width().padding_xy(10.0, 6.0))
+            i = i + 1
+        ]
+        if devs.len() == 0 [
+            rows.push(text(tr(c.clone(), "Brak urządzeń - kliknij lupę, aby wyszukać", "No devices - press the magnifier to scan")).color(th.p.muted).padding(12.0))
+        ]
+        kids.push(container(scrollable(column(rows).spacing(2.0).fill_width())).height(fixed(340.0)).fill_width())
+    ]
+    if hw_which("blueman-manager") [
+        kids.push(button(tr(c.clone(), "Menedżer Bluetooth…", "Bluetooth manager…")).on_press("btman").class("ghost"))
+    ]
+    end column(kids).spacing(10.0).fill_width()
+]
+
+fun run_bt_popup(c: Conf, th: Theme) [
+    let app = popup_app(c.clone())
+    let wid = app.open_window("layer", "hwde-popup2", 0, 0, overlay_opts("hwde-popup"))
+    if wid < 0 [
+        log("wymaga kompozytora z wlr-layer-shell")
+        end
+    ]
+    let on = bt_on()
+    let devs: List<BtDev> = []
+    if on [
+        devs = bt_list()
+    ]
+    let status = ""
+    app.set_tick(4000)
+    while app.running() [
+        let ui = solid_card(bt_ui(c.clone(), th.clone(), devs.clone(), on, status.clone()), th.clone(), 380.0)
+        let top = stack([ backdrop(false), place_top_right(ui, c.clone()) ])
+        for m in app.frame1(top) [
+            if m.id == "bg" [
+                app.quit()
+            ]
+            if m.id == "key" and m.text == "Escape" [
+                app.quit()
+            ]
+            if m.id == "tick" and on [
+                devs = bt_list()
+            ]
+            if m.id == "bt_toggle" [
+                bt_set(m.flag)
+                on = m.flag
+                hw_sleep_ms(400)
+                if on [
+                    devs = bt_list()
+                ]
+            ]
+            if m.id == "btscan" [
+                status = tr(c.clone(), "Wyszukiwanie (8 s)…", "Scanning (8 s)…")
+                app.task_run("btscan_done", "bluetoothctl", ["--timeout", "8", "scan", "on"])
+            ]
+            if m.id == "btscan_done" [
+                status = ""
+                devs = bt_list()
+            ]
+            if s_starts(m.id.clone(), "btc:") [
+                let mac = s_sub(m.id.clone(), 4, slen(m.id.clone()))
+                status = tr(c.clone(), "Łączenie…", "Connecting…")
+                app.task_run("btdone", "bluetoothctl", ["connect", mac])
+            ]
+            if s_starts(m.id.clone(), "btd:") [
+                let mac2 = s_sub(m.id.clone(), 4, slen(m.id.clone()))
+                app.task_run("btdone", "bluetoothctl", ["disconnect", mac2])
+            ]
+            if m.id == "btdone" [
+                if m.flag [
+                    status = ""
+                ] else [
+                    status = tr(c.clone(), "Operacja nie powiodła się", "Operation failed")
+                ]
+                devs = bt_list()
+            ]
+            if m.id == "btman" [
+                gui_spawn("blueman-manager", [])
+                app.quit()
+            ]
+        ]
+    ]
+]
+
+!! ---------------------------------------------------------------- Dzwiek (pactl)
+struct AudioDev [
+    name: Str,
+    desc: Str,
+    is_default: Bool
+]
+
+struct AudioApp [
+    id: Int,
+    name: Str,
+    vol: Int,
+    muted: Bool
+]
+
+fun pa_devices(kind: Str) -> List<AudioDev> [
+    let out: List<AudioDev> = []
+    let def = trim(gui_run("pactl", ["get-default-" + kind]))
+    let txt = gui_run("pactl", ["list", kind + "s"])
+    let lines = s_split(txt, "\n")
+    let name = ""
+    let i = 0
+    while i < lines.len() [
+        let ln = trim(lines[i].clone())
+        if s_starts(ln.clone(), "Name: ") [
+            name = s_sub(ln.clone(), 6, slen(ln.clone()))
+        ]
+        if s_starts(ln.clone(), "Description: ") and name != "" [
+            if s_find(name.clone(), ".monitor") < 0 [
+                out.push(AudioDev(name.clone(), s_sub(ln.clone(), 13, slen(ln.clone())), name == def))
+            ]
+            name = ""
+        ]
+        i = i + 1
+    ]
+    end out
+]
+
+fun pa_apps() -> List<AudioApp> [
+    let out: List<AudioApp> = []
+    let lines = s_split(gui_run("pactl", ["list", "sink-inputs"]), "\n")
+    let cur = -1
+    let vol = 0
+    let muted = false
+    let name = ""
+    let i = 0
+    while i < lines.len() [
+        let ln = trim(lines[i].clone())
+        if s_starts(ln.clone(), "Sink Input #") [
+            if cur >= 0 [
+                out.push(AudioApp(cur, name.clone(), vol, muted))
+            ]
+            cur = parse_i(s_sub(ln.clone(), 12, slen(ln.clone())))
+            vol = 0
+            muted = false
+            name = ""
+        ]
+        if s_starts(ln.clone(), "Mute: ") [
+            muted = s_find(ln.clone(), "yes") >= 0
+        ]
+        if s_starts(ln.clone(), "Volume: ") [
+            let pc = s_find(ln.clone(), "%")
+            if pc > 0 [
+                let j = pc - 1
+                while j >= 0 and s_find("0123456789", ln.char_at(j)) >= 0 [
+                    j = j - 1
+                ]
+                vol = parse_i(s_sub(ln.clone(), j + 1, pc))
+            ]
+        ]
+        if s_starts(ln.clone(), "application.name = ") [
+            name = strip_quotes(s_sub(ln.clone(), 19, slen(ln.clone())))
+        ]
+        i = i + 1
+    ]
+    if cur >= 0 [
+        out.push(AudioApp(cur, name.clone(), vol, muted))
+    ]
+    end out
+]
+
+fun audio_ui(c: Conf, th: Theme, outs: List<AudioDev>, ins: List<AudioDev>, apps: List<AudioApp>, master: Int, muted: Bool) -> Element [
+    let kids: List<Element> = [ text(tr(c.clone(), "Dźwięk", "Sound")).bold().size(16.0) ]
+    let vi = vol_icon(master, muted)
+    let sl = slider(0.0, 100.0, fclamp(master as Float, 0.0, 100.0)).on_change("vol").fill_width()
+    kids.push(row([ button("").with_icon(vi).on_press("mute").class("ghost icon"), sl, text((master as Str) + "%").size(12.0).width(fixed(40.0)).text_align(2) ]).spacing(8.0).align_y(1).fill_width())
+    kids.push(text(tr(c.clone(), "Wyjście", "Output")).size(12.0).bold().color(th.p.subtext))
+    let i = 0
+    while i < outs.len() [
+        let right = text("").size(12.0)
+        if outs[i].is_default [
+            right = icon("check").size(16.0).color(th.p.primary)
+        ]
+        kids.push(net_row(th.clone(), "volume-2", short_title(outs[i].desc.clone(), 40), "", right, "so:" + (i as Str), false))
+        i = i + 1
+    ]
+    kids.push(text(tr(c.clone(), "Wejście", "Input")).size(12.0).bold().color(th.p.subtext))
+    let k = 0
+    while k < ins.len() [
+        let right2 = text("").size(12.0)
+        if ins[k].is_default [
+            right2 = icon("check").size(16.0).color(th.p.primary)
+        ]
+        kids.push(net_row(th.clone(), "mic", short_title(ins[k].desc.clone(), 40), "", right2, "si:" + (k as Str), false))
+        k = k + 1
+    ]
+    kids.push(text(tr(c.clone(), "Aplikacje", "Applications")).size(12.0).bold().color(th.p.subtext))
+    if apps.len() == 0 [
+        kids.push(text(tr(c.clone(), "Żadna aplikacja teraz nie gra", "No application is playing")).size(12.0).color(th.p.muted).padding_xy(8.0, 4.0))
+    ]
+    let a = 0
+    while a < apps.len() [
+        let ap = apps[a].clone()
+        let nm = ap.name.clone()
+        if nm == "" [
+            nm = "#" + (ap.id as Str)
+        ]
+        let ic = "volume-2"
+        if ap.muted [
+            ic = "volume-x"
+        ]
+        let s2 = slider(0.0, 100.0, fclamp(ap.vol as Float, 0.0, 100.0)).on_change("av:" + (ap.id as Str)).fill_width()
+        kids.push(column([ text(short_title(nm, 36)).size(13.0), row([ button("").with_icon(ic).on_press("am:" + (ap.id as Str)).class("ghost icon"), s2, text((ap.vol as Str) + "%").size(12.0).width(fixed(40.0)).text_align(2) ]).spacing(8.0).align_y(1).fill_width() ]).spacing(2.0).fill_width().padding_xy(8.0, 2.0))
+        a = a + 1
+    ]
+    end container(scrollable(column(kids).spacing(8.0).fill_width())).height(fixed(520.0)).fill_width()
+]
+
+fun run_audio_popup(c: Conf, th: Theme) [
+    let app = popup_app(c.clone())
+    let wid = app.open_window("layer", "hwde-popup2", 0, 0, overlay_opts("hwde-popup"))
+    if wid < 0 [
+        log("wymaga kompozytora z wlr-layer-shell")
+        end
+    ]
+    if not have_pactl() [
+        end
+    ]
+    let outs = pa_devices("sink")
+    let ins = pa_devices("source")
+    let apps = pa_apps()
+    let master = vol_get()
+    let muted = vol_muted()
+    app.set_tick(3000)
+    while app.running() [
+        let ui = solid_card(audio_ui(c.clone(), th.clone(), outs.clone(), ins.clone(), apps.clone(), master, muted), th.clone(), 380.0)
+        let top = stack([ backdrop(false), place_top_right(ui, c.clone()) ])
+        for m in app.frame1(top) [
+            if m.id == "bg" [
+                app.quit()
+            ]
+            if m.id == "key" and m.text == "Escape" [
+                app.quit()
+            ]
+            if m.id == "tick" [
+                apps = pa_apps()
+                master = vol_get()
+                muted = vol_muted()
+            ]
+            if m.id == "vol" [
+                master = fround(m.num) as Int
+                vol_set(master)
+            ]
+            if m.id == "mute" [
+                vol_toggle_mute()
+                muted = vol_muted()
+            ]
+            if s_starts(m.id.clone(), "so:") [
+                let oi = parse_i(s_sub(m.id.clone(), 3, slen(m.id.clone())))
+                if oi >= 0 and oi < outs.len() [
+                    hw_status("pactl", ["set-default-sink", outs[oi].name.clone()])
+                    outs = pa_devices("sink")
+                    master = vol_get()
+                ]
+            ]
+            if s_starts(m.id.clone(), "si:") [
+                let ii = parse_i(s_sub(m.id.clone(), 3, slen(m.id.clone())))
+                if ii >= 0 and ii < ins.len() [
+                    hw_status("pactl", ["set-default-source", ins[ii].name.clone()])
+                    ins = pa_devices("source")
+                ]
+            ]
+            if s_starts(m.id.clone(), "av:") [
+                let aid = s_sub(m.id.clone(), 3, slen(m.id.clone()))
+                hw_status("pactl", ["set-sink-input-volume", aid, ((fround(m.num) as Int) as Str) + "%"])
+            ]
+            if s_starts(m.id.clone(), "am:") [
+                hw_status("pactl", ["set-sink-input-mute", s_sub(m.id.clone(), 3, slen(m.id.clone())), "toggle"])
+                apps = pa_apps()
+            ]
+        ]
+    ]
+]
