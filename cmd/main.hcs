@@ -5,14 +5,14 @@ include <sysinfo>
 include <tray>
 include <icons>
 include <profiles>
-include <widgets>
+include <hwwidgets>
 include <power>
 include <diag>
 include <desktops>
 include <calc>
 include <notifhist>
 include <wallpaper>
-include <shell>
+include <hwshell>
 include <popups>
 include <netpop>
 include <popups2>
