@@ -1,0 +1,351 @@
+get <bit:gui>
+include <sys>
+include <conf>
+
+!! ============================================================================
+!! Profile ("dom", "praca"...) i motywy jako jeden plik.
+!! * Profil = plik ~/.config/hwde/profiles/<nazwa>.conf z liniami klucz=wartosc,
+!!   nakladany NA wierzch hwde.conf przez conf_live() (hwde.conf sie nie zmienia).
+!! * Aktywny profil: ~/.config/hwde/active-profile. Regula w profiles.rules, np.
+!!     dom:ssid=MojaSiec;praca:output=DP-1;kino:output=HDMI-A-1
+!!   powloka sprawdza reguly co kilka sekund (profiles.auto=1).
+!! * Motyw = jeden plik .hwtheme (wyglad, tapeta, panel, okna + custom.css).
+!! ============================================================================
+fun profiles_dir() -> Str [
+    end conf_dir() + "/profiles"
+]
+
+fun themes_dir() -> Str [
+    end conf_dir() + "/themes"
+]
+
+fun profile_active_path() -> Str [
+    end conf_dir() + "/active-profile"
+]
+
+fun profile_active() -> Str [
+    end trim(gui_read_file(profile_active_path()))
+]
+
+fun profile_file(name: Str) -> Str [
+    end profiles_dir() + "/" + name + ".conf"
+]
+
+fun profile_stamp() -> Int [
+    let n = profile_active()
+    let st = hw_mtime(profile_active_path())
+    if n != "" [
+        st = st + hw_mtime(profile_file(n))
+    ]
+    end st
+]
+
+!! nazwa pliku: litery, cyfry, _ i - (reszta -> _)
+fun safe_name(s: Str) -> Str [
+    let ok = name_chars() + "-"
+    let out = ""
+    let i = 0
+    let n = slen(s.clone())
+    while i < n [
+        let ch = s.char_at(i)
+        if s_find(ok.clone(), ch.clone()) >= 0 [
+            out = out + ch
+        ] else [
+            out = out + "_"
+        ]
+        i = i + 1
+    ]
+    end out
+]
+
+fun profile_overlay(c: Conf, name: Str) [
+    let lines = s_split(gui_read_file(profile_file(name)), "\n")
+    let i = 0
+    while i < lines.len() [
+        let ln = trim(lines[i].clone())
+        if ln != "" and not s_starts(ln.clone(), "#") [
+            let p = split_kv(ln.clone())
+            if p.len() == 2 [
+                if list_has(profile_sections(), sec_of(p[0].clone())) [
+                    c.kv.insert(p[0].clone(), p[1].clone())
+                ]
+            ]
+        ]
+        i = i + 1
+    ]
+]
+
+!! sekcje, ktore profil i motyw moga zmieniac (celowo bez keys/autostart/apps - zadnych poleceń)
+fun profile_sections() -> List<Str> [
+    end ["appearance", "panel", "panel2", "dock", "wallpaper", "windows", "notify", "widgets", "night", "lock", "power", "a11y"]
+]
+
+!! konfiguracja z nalozonym aktywnym profilem (dla powloki, popupow i blokady)
+fun conf_live() -> Conf [
+    let c = conf_load()
+    let n = profile_active()
+    if n != "" [
+        profile_overlay(c, n.clone())
+    ]
+    end c
+]
+
+fun profile_list() -> List<Str> [
+    let out: List<Str> = []
+    let lines = s_split(gui_run("ls", ["-1", profiles_dir()]), "\n")
+    let i = 0
+    while i < lines.len() [
+        let ln = trim(lines[i].clone())
+        if s_ends(ln.clone(), ".conf") [
+            out.push(s_sub(ln.clone(), 0, slen(ln.clone()) - 5))
+        ]
+        i = i + 1
+    ]
+    end sort_strs(out)
+]
+
+!! tekst z biezacych ustawien (tylko dozwolone sekcje)
+fun snapshot_text(c: Conf, header: Str) -> Str [
+    let out = header
+    let order = defaults()
+    let i = 0
+    while i < order.len() [
+        let p = split_kv(order[i].clone())
+        if p.len() == 2 [
+            let k = p[0].clone()
+            if list_has(profile_sections(), sec_of(k.clone())) [
+                out = out + k + "=" + cget(c.clone(), k.clone()) + "\n"
+            ]
+        ]
+        i = i + 1
+    ]
+    end out
+]
+
+fun profile_save_current(c: Conf, name: Str) -> Str [
+    let nm = safe_name(trim(name))
+    if nm == "" [
+        end ""
+    ]
+    gui_run("mkdir", ["-p", profiles_dir()])
+    gui_write_file(profile_file(nm.clone()), snapshot_text(c.clone(), "# HWDE profil: " + nm + "\n"))
+    end nm
+]
+
+fun profile_set_active(name: Str) [
+    gui_run("mkdir", ["-p", conf_dir()])
+    gui_write_file(profile_active_path(), name)
+]
+
+fun profile_delete(name: Str) [
+    gui_run("rm", ["-f", profile_file(name.clone())])
+    if profile_active() == name [
+        profile_set_active("")
+    ]
+]
+
+!! zwraca nazwe profilu pasujacego do regul (pierwszy pasujacy) albo ""
+!! reguly: "nazwa:ssid=Siec;nazwa2:output=DP-1"
+fun profile_match(c: Conf, outputs: List<Str>, ssid: Str) -> Str [
+    let rules = s_split(cget(c.clone(), "profiles.rules"), ";")
+    let i = 0
+    while i < rules.len() [
+        let r = trim(rules[i].clone())
+        let colon = s_find(r.clone(), ":")
+        if colon > 0 [
+            let name = trim(s_sub(r.clone(), 0, colon))
+            let cond = split_kv(trim(s_sub(r.clone(), colon + 1, slen(r.clone()))))
+            if cond.len() == 2 [
+                let val = trim(cond[1].clone())
+                if cond[0] == "ssid" and ssid != "" and ssid == val [
+                    end name
+                ]
+                if cond[0] == "output" and list_has(outputs.clone(), val.clone()) [
+                    end name
+                ]
+                if cond[0] == "outputs" [
+                    !! liczba monitorow, np. outputs=2
+                    if parse_i(val.clone()) == outputs.len() [
+                        end name
+                    ]
+                ]
+            ]
+        ]
+        i = i + 1
+    ]
+    end ""
+]
+
+!! uzywane przez powloke: gdy regula wskazuje inny profil niz aktywny - przelacza (zwraca true gdy zmieniono)
+fun profile_autoswitch(c: Conf, outputs: List<Str>, ssid: Str) -> Bool [
+    if not cget_b(c.clone(), "profiles.auto") [
+        end false
+    ]
+    let want = profile_match(c.clone(), outputs.clone(), ssid.clone())
+    if want != "" and want != profile_active() and fexists(profile_file(want.clone())) [
+        profile_set_active(want)
+        end true
+    ]
+    end false
+]
+
+!! ---------------------------------------------------------------- motywy (.hwtheme)
+fun theme_files() -> List<Str> [
+    let out: List<Str> = []
+    let lines = s_split(gui_run("ls", ["-1", themes_dir()]), "\n")
+    let i = 0
+    while i < lines.len() [
+        let ln = trim(lines[i].clone())
+        if s_ends(ln.clone(), ".hwtheme") [
+            out.push(themes_dir() + "/" + ln)
+        ]
+        i = i + 1
+    ]
+    end sort_strs(out)
+]
+
+fun theme_name_of(path: Str) -> Str [
+    let parts = s_split(path.clone(), "/")
+    let f = parts[parts.len() - 1].clone()
+    end s_sub(f.clone(), 0, slen(f.clone()) - 8)
+]
+
+!! eksport: jeden plik z wygladem, tapeta, panelem, oknami i custom.css; zwraca sciezke albo ""
+fun theme_export(c: Conf, name: Str, dir: Str) -> Str [
+    let nm = safe_name(trim(name))
+    if nm == "" [
+        end ""
+    ]
+    gui_run("mkdir", ["-p", dir.clone()])
+    let path = dir + "/" + nm + ".hwtheme"
+    let txt = snapshot_text(c.clone(), "# hwde-theme 1\n# name=" + nm + "\n")
+    txt = txt + "@@css\n" + gui_read_file(css_path())
+    if gui_write_file(path.clone(), txt) == 0 [
+        end path
+    ]
+    end ""
+]
+
+!! import: nakłada klucze z pliku na c (tylko dozwolone sekcje) i zapisuje custom.css; true = ok
+fun theme_import(c: Conf, path: Str) -> Bool [
+    let txt = gui_read_file(path.clone())
+    if not s_starts(txt.clone(), "# hwde-theme") [
+        end false
+    ]
+    let split = s_find(txt.clone(), "@@css\n")
+    let head = txt.clone()
+    let css = ""
+    let has_css = false
+    if split >= 0 [
+        head = s_sub(txt.clone(), 0, split)
+        css = s_sub(txt.clone(), split + 6, slen(txt.clone()))
+        has_css = true
+    ]
+    let lines = s_split(head, "\n")
+    let i = 0
+    while i < lines.len() [
+        let ln = trim(lines[i].clone())
+        if ln != "" and not s_starts(ln.clone(), "#") [
+            let p = split_kv(ln.clone())
+            if p.len() == 2 [
+                if list_has(profile_sections(), sec_of(p[0].clone())) [
+                    cset(c, p[0].clone(), p[1].clone())
+                ]
+            ]
+        ]
+        i = i + 1
+    ]
+    if has_css [
+        gui_write_file(css_path(), css)
+    ]
+    end true
+]
+
+!! ---------------------------------------------------------------- polecenia CLI
+fun run_profile_cmd(a: List<Str>) [
+    let sub = "list"
+    if a.len() > 1 [
+        sub = a[1].clone()
+    ]
+    if sub == "list" [
+        let l = profile_list()
+        let act = profile_active()
+        let i = 0
+        while i < l.len() [
+            let mark = "  "
+            if l[i] == act [
+                mark = "* "
+            ]
+            log(mark + l[i].clone())
+            i = i + 1
+        ]
+        if l.len() == 0 [
+            log("brak profili - hwde profile save <nazwa>")
+        ]
+    ]
+    if sub == "set" and a.len() > 2 [
+        if fexists(profile_file(a[2].clone())) [
+            profile_set_active(a[2].clone())
+            log("aktywny profil: " + a[2])
+        ] else [
+            log("nie ma profilu: " + a[2])
+        ]
+    ]
+    if sub == "none" [
+        profile_set_active("")
+        log("profil wylaczony")
+    ]
+    if sub == "save" and a.len() > 2 [
+        let nm = profile_save_current(conf_load(), a[2].clone())
+        log("zapisano profil: " + nm)
+    ]
+    if sub == "delete" and a.len() > 2 [
+        profile_delete(a[2].clone())
+        log("usunieto profil: " + a[2])
+    ]
+    if sub == "auto" [
+        log("reguly: " + cget(conf_load(), "profiles.rules"))
+    ]
+]
+
+fun run_theme_cmd(a: List<Str>) [
+    let sub = "list"
+    if a.len() > 1 [
+        sub = a[1].clone()
+    ]
+    if sub == "list" [
+        let l = theme_files()
+        let i = 0
+        while i < l.len() [
+            log(theme_name_of(l[i].clone()))
+            i = i + 1
+        ]
+    ]
+    if sub == "export" and a.len() > 2 [
+        let dir = themes_dir()
+        if a.len() > 3 [
+            dir = a[3].clone()
+        ]
+        let path = theme_export(conf_load(), a[2].clone(), dir)
+        if path != "" [
+            log("zapisano motyw: " + path)
+        ] else [
+            log("nie udalo sie zapisac motywu")
+        ]
+    ]
+    if (sub == "import" or sub == "apply") and a.len() > 2 [
+        let path = a[2].clone()
+        if sub == "apply" [
+            path = themes_dir() + "/" + safe_name(a[2].clone()) + ".hwtheme"
+        ]
+        let c = conf_load()
+        conf_backup()
+        if theme_import(c, path.clone()) [
+            conf_save(c.clone())
+            labwc_apply(conf_live(), true)
+            log("zastosowano motyw: " + path)
+        ] else [
+            log("nie mozna wczytac motywu: " + path)
+        ]
+    ]
+]
