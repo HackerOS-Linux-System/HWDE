@@ -132,17 +132,64 @@ fun defaults() -> List<Str> [
         "keys.W-Right=action:SnapToEdge:direction=right",
         "keys.A-Tab=action:NextWindow",
         "keys.A-S-Tab=action:PreviousWindow",
-        "keys.W-1=action:GoToDesktop:to=1",
-        "keys.W-2=action:GoToDesktop:to=2",
-        "keys.W-3=action:GoToDesktop:to=3",
-        "keys.W-4=action:GoToDesktop:to=4",
+        "keys.W-1=action:GoToDesktop:to=1 ++ exec:hwde desktop mark 1",
+        "keys.W-2=action:GoToDesktop:to=2 ++ exec:hwde desktop mark 2",
+        "keys.W-3=action:GoToDesktop:to=3 ++ exec:hwde desktop mark 3",
+        "keys.W-4=action:GoToDesktop:to=4 ++ exec:hwde desktop mark 4",
         "keys.C-A-Delete=exec:hwde power",
         "keys.Print=exec:hwde run screenshot",
         "keys.XF86AudioRaiseVolume=exec:hwde osd volume +5",
         "keys.XF86AudioLowerVolume=exec:hwde osd volume -5",
         "keys.XF86AudioMute=exec:hwde osd mute",
         "keys.XF86MonBrightnessUp=exec:hwde osd brightness +5",
-        "keys.XF86MonBrightnessDown=exec:hwde osd brightness -5"
+        "keys.XF86MonBrightnessDown=exec:hwde osd brightness -5",
+        "keys.W-v=exec:hwde popup clipboard",
+        "keys.W-n=exec:hwde popup notifications",
+        "keys.W-Tab=exec:hwde popup overview",
+        "appearance.icon_theme=",
+        "appearance.contrast=normal",
+        "appearance.reduce_motion=0",
+        "a11y.speak=0",
+        "a11y.keyboard_hints=1",
+        "panel.tray=1",
+        "panel.tray_click=activate",
+        "panel2.enabled=0",
+        "panel2.position=bottom",
+        "panel2.height=34",
+        "panel2.left=tasks",
+        "panel2.center=",
+        "panel2.right=desktops",
+        "dock.enabled=0",
+        "dock.position=bottom",
+        "dock.size=44",
+        "dock.apps=",
+        "dock.show_running=1",
+        "notify.history=1",
+        "notify.history_max=100",
+        "notify.group=1",
+        "notify.actions=1",
+        "notify.sound=0",
+        "notify.sound_file=",
+        "widgets.weather_city=",
+        "widgets.weather_units=metric",
+        "widgets.weather_interval=30",
+        "widgets.media_player=",
+        "widgets.sensors_interval=3",
+        "wallpaper.desk1=",
+        "wallpaper.desk2=",
+        "wallpaper.desk3=",
+        "wallpaper.desk4=",
+        "lock.notifications=count",
+        "lock.media=1",
+        "lock.fingerprint=1",
+        "power.lid_action=suspend",
+        "power.lid_action_ac=nothing",
+        "power.low_warning=1",
+        "power.low_battery=15",
+        "power.critical_battery=5",
+        "power.critical_action=hibernate",
+        "profiles.auto=1",
+        "profiles.rules="
     ]
 ]
 
@@ -358,7 +405,7 @@ fun hl_path() -> Str [
 ]
 
 fun known_sections() -> List<Str> [
-    end ["general", "appearance", "panel", "wallpaper", "windows", "input", "display", "notify", "lock", "apps", "keys", "autostart", "night"]
+    end ["general", "appearance", "panel", "wallpaper", "windows", "input", "display", "notify", "lock", "apps", "keys", "autostart", "night", "panel2", "dock", "widgets", "power", "profiles", "a11y"]
 ]
 
 fun name_chars() -> Str [
@@ -444,7 +491,14 @@ fun hl_run(path: Str, names: List<Str>) -> Dict<Str, Str> [
         code = code + "~> HWDE|" + names[i] + "\n::type " + names[i] + "\n~> HWDE=@" + names[i] + "\n"
         i = i + 1
     ]
-    let txt = gui_run(hl, ["-c", code])
+    !! hl potrafi sie zawiesic (parser) - bez limitu czasu zawiesilby sie caly hwde (apply/shell/popupy);
+    !! po 10 s przerywamy i wracamy do czytnika statycznego (wynik pusty)
+    let txt = ""
+    if hw_which("timeout") [
+        txt = gui_run("timeout", ["-k", "2", "10", hl, "-c", code])
+    ] else [
+        txt = gui_run(hl, ["-c", code])
+    ]
     let lines = s_split(txt, "\n")
     let cur = ""
     let st = ""
@@ -948,6 +1002,13 @@ fun hw_theme(c: Conf) -> Theme [
     ] else [
         p = Palette(parse_color("#f4f4f5"), parse_color("#ffffff"), parse_color("#ececee"), parse_color("#dcdce0"), parse_color("#e4e4e7"), parse_color("#18181b"), parse_color("#52525b"), parse_color("#a1a1aa"), acc, on_color(acc), parse_color("#16a34a"), parse_color("#d97706"), parse_color("#dc2626"), parse_color("#2563eb"), rgba(0, 0, 0, 26), rgba(24, 24, 40, 64))
     ]
+    if cget(c.clone(), "appearance.contrast") == "high" [
+        if dark [
+            p = Palette(rgb(0, 0, 0), rgb(0, 0, 0), rgb(20, 20, 20), rgb(70, 70, 70), rgb(0, 0, 0), rgb(255, 255, 255), rgb(255, 255, 255), rgb(214, 214, 214), parse_color("#ffd60a"), rgb(0, 0, 0), parse_color("#4ade80"), parse_color("#ffd60a"), parse_color("#ff7b7b"), parse_color("#7dd3fc"), rgb(255, 255, 255), rgba(0, 0, 0, 200))
+        ] else [
+            p = Palette(rgb(255, 255, 255), rgb(255, 255, 255), rgb(236, 236, 236), rgb(190, 190, 190), rgb(255, 255, 255), rgb(0, 0, 0), rgb(0, 0, 0), rgb(60, 60, 60), parse_color("#0033cc"), rgb(255, 255, 255), parse_color("#006400"), parse_color("#7a4b00"), parse_color("#b00020"), parse_color("#00509e"), rgb(0, 0, 0), rgba(0, 0, 0, 120))
+        ]
+    ]
     let name = "hwde-light"
     if dark [
         name = "hwde-dark"
@@ -964,7 +1025,7 @@ fun hw_theme(c: Conf) -> Theme [
     t.font_sm = 12.0 * fs
     t.font_lg = 17.0 * fs
     t.font_title = 26.0 * fs
-    if not cget_b(c.clone(), "appearance.animations") [
+    if not cget_b(c.clone(), "appearance.animations") or cget_b(c.clone(), "appearance.reduce_motion") [
         t.anim_ms = 1.0
     ]
     if op < 30 [
@@ -982,6 +1043,14 @@ fun panel_bg(c: Conf, th: Theme) -> Int [
 ]
 
 !! arkusz CSS: wspolny wyglad (okragle przyciski, delikatne cienie) + wlasny custom.css uzytkownika
+fun hex_css(c: Int) -> Str [
+    let d = "0123456789abcdef"
+    let r = iclamp(col_r(c), 0, 255)
+    let g = iclamp(col_g(c), 0, 255)
+    let b = iclamp(col_b(c), 0, 255)
+    end "#" + d.char_at(r / 16) + d.char_at(r % 16) + d.char_at(g / 16) + d.char_at(g % 16) + d.char_at(b / 16) + d.char_at(b % 16)
+]
+
 fun hw_css(c: Conf, th: Theme) -> Str [
     let r = (th.radius as Int) as Str
     let css = ".card { border-radius: " + r + "px; }\n"
@@ -991,10 +1060,14 @@ fun hw_css(c: Conf, th: Theme) -> Str [
     css = css + "text_input { border-radius: " + r + "px; }\n"
     css = css + "button.bare, button.bare:hover, button.bare:active { background: rgba(0,0,0,0); }\n"
     css = css + "button.dim, button.dim:hover, button.dim:active { background: rgba(0,0,0,0.38); }\n"
+    if cget(c.clone(), "appearance.contrast") == "high" [
+        css = css + "button { border: 1px solid " + hex_css(th.p.border) + "; }\n"
+        css = css + "button:focus, text_input:focus { border: 3px solid " + hex_css(th.p.primary) + "; }\n"
+    ]
     let user = gui_read_file(css_path())
     end css + user
 ]
 
 fun conf_mtime_sum() -> Int [
-    end hw_mtime(conf_path()) + hw_mtime(css_path())
+    end hw_mtime(conf_path()) + hw_mtime(css_path()) + profile_stamp()
 ]
