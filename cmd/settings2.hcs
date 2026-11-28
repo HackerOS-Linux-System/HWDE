@@ -1,0 +1,676 @@
+get <bit:gui>
+include <sys>
+include <conf>
+include <sysinfo>
+include <icons>
+include <profiles>
+include <widgets>
+include <power>
+include <diag>
+include <desktops>
+include <notifhist>
+include <settings>
+
+!! ============================================================================
+!! Rozszerzone strony Ustawien (indeksy 9..18). Hooki w settings.hcs:
+!!   page_count / page_title / page_icon / settings_view / enum_vals / enum_label /
+!!   settings_update -> ext_update (zwraca true, gdy zmieniono konfiguracje).
+!! Przejsciowy stan interfejsu trzymany jest w kluczach "ui.*" w s.c (nie sa zapisywane).
+!! ============================================================================
+fun ext_count() -> Int [
+    end 10
+]
+
+fun ext_title(c: Conf, i: Int) -> Str [
+    if i == 9 [
+        end tr(c.clone(), "Panel, dok i widżety", "Panel, dock & widgets")
+    ]
+    if i == 10 [
+        end tr(c.clone(), "Sieć i Bluetooth", "Network & Bluetooth")
+    ]
+    if i == 11 [
+        end tr(c.clone(), "Dźwięk", "Sound")
+    ]
+    if i == 12 [
+        end tr(c.clone(), "Drukarki", "Printers")
+    ]
+    if i == 13 [
+        end tr(c.clone(), "Użytkownicy", "Users")
+    ]
+    if i == 14 [
+        end tr(c.clone(), "Aplikacje domyślne", "Default apps")
+    ]
+    if i == 15 [
+        end tr(c.clone(), "Motywy", "Themes")
+    ]
+    if i == 16 [
+        end tr(c.clone(), "Profile", "Profiles")
+    ]
+    if i == 17 [
+        end tr(c.clone(), "Dostępność", "Accessibility")
+    ]
+    end tr(c.clone(), "Zasilanie", "Power")
+]
+
+fun ext_icon(i: Int) -> Str [
+    let ic = ["layout-grid", "wifi", "volume-2", "file", "user", "star", "moon", "folder", "eye", "power"]
+    end ic[iclamp(i - 9, 0, 9)].clone()
+]
+
+fun ext_enum_vals(key: Str) -> List<Str> [
+    if key == "panel.tray_click" [
+        end ["activate", "menu"]
+    ]
+    if key == "panel2.position" or key == "dock.position" [
+        end ["bottom", "top"]
+    ]
+    if key == "widgets.weather_units" [
+        end ["metric", "imperial"]
+    ]
+    if key == "appearance.contrast" [
+        end ["normal", "high"]
+    ]
+    if key == "power.lid_action" or key == "power.lid_action_ac" [
+        end ["suspend", "hibernate", "lock", "nothing", "logind"]
+    ]
+    if key == "power.critical_action" [
+        end ["hibernate", "suspend", "poweroff", "nothing"]
+    ]
+    if key == "lock.notifications" [
+        end ["none", "count", "full"]
+    ]
+    end []
+]
+
+fun ext_enum_label(c: Conf, key: Str, v: Str) -> Str [
+    if v == "suspend" [
+        end tr(c.clone(), "Uśpij", "Suspend")
+    ]
+    if v == "hibernate" [
+        end tr(c.clone(), "Hibernuj", "Hibernate")
+    ]
+    if v == "lock" [
+        end tr(c.clone(), "Zablokuj ekran", "Lock screen")
+    ]
+    if v == "nothing" [
+        end tr(c.clone(), "Nic nie rób", "Do nothing")
+    ]
+    if v == "logind" [
+        end tr(c.clone(), "Domyślnie (logind)", "Default (logind)")
+    ]
+    if v == "poweroff" [
+        end tr(c.clone(), "Wyłącz komputer", "Power off")
+    ]
+    if v == "activate" [
+        end tr(c.clone(), "Otwórz aplikację", "Open the app")
+    ]
+    if v == "menu" [
+        end tr(c.clone(), "Menu ikony", "Icon menu")
+    ]
+    if v == "metric" [
+        end tr(c.clone(), "Metryczne (°C)", "Metric (°C)")
+    ]
+    if v == "imperial" [
+        end tr(c.clone(), "Imperialne (°F)", "Imperial (°F)")
+    ]
+    if v == "normal" [
+        end tr(c.clone(), "Normalny", "Normal")
+    ]
+    if v == "high" [
+        end tr(c.clone(), "Wysoki kontrast", "High contrast")
+    ]
+    if v == "none" [
+        end tr(c.clone(), "Brak", "None")
+    ]
+    if v == "count" [
+        end tr(c.clone(), "Tylko liczba", "Count only")
+    ]
+    if v == "full" [
+        end tr(c.clone(), "Z podglądem", "With preview")
+    ]
+    if v == "top" [
+        end tr(c.clone(), "Góra", "Top")
+    ]
+    if v == "bottom" [
+        end tr(c.clone(), "Dół", "Bottom")
+    ]
+    end v
+]
+
+fun xbtn(s: SState, label: Str, hint: Str, btn: Str, msg: Str) -> Element [
+    end srow(s.th.clone(), label, hint, button(btn).on_press(msg))
+]
+
+fun xinfo(s: SState, label: Str, value: Str) -> Element [
+    end srow(s.th.clone(), label, "", text(value).size(13.0).color(s.th.p.subtext))
+]
+
+fun xtext(s: SState, label: Str, hint: Str, id: Str, ph: Str, msg: Str) -> Element [
+    end srow(s.th.clone(), label, hint, text_input(ph, cget(s.c.clone(), "ui." + id)).id(id).on_input(msg).width(fixed(240.0)))
+]
+
+
+!! wpisy wyszukiwarki dla stron rozszerzonych i nowych opcji: "strona|PL|EN|slowa kluczowe"
+fun ext_search_index() -> List<Str> [
+    end [
+        "9|Ikony zasobnika (tray)|Tray icons|discord steam nm-applet systray statusnotifier",
+        "9|Drugi panel|Second panel|panel2 dolny",
+        "9|Dok|Dock|przypięte aplikacje pinned launcher",
+        "9|Pogoda|Weather|miasto wttr city",
+        "9|Widżety CPU RAM temperatura|CPU RAM temperature widgets|procesor pamięć sensors",
+        "9|Odtwarzacz multimedialny|Media player|mpris playerctl muzyka spotify",
+        "10|Wi-Fi|Wi-Fi|siec sieć bezprzewodowa wireless nmcli haslo hasło",
+        "10|Bluetooth|Bluetooth|słuchawki parowanie sparuj headphones pairing",
+        "10|Sieć|Network|polaczenie połączenie internet vpn ethernet",
+        "11|Dźwięk|Sound|dzwiek audio głośność glosnosc dzwiek volume",
+        "11|Mikser|Mixer|głośność aplikacji per app volume pactl",
+        "11|Wyjście i wejście audio|Audio output and input|głośniki mikrofon speakers microphone",
+        "12|Drukarki|Printers|cups druk print drukowanie",
+        "13|Użytkownicy|Users|konta uzytkownicy haslo hasło password passwd",
+        "14|Aplikacje domyślne|Default apps|przeglądarka browser xdg-mime mail pdf wideo",
+        "15|Motywy|Themes|import eksport export hwtheme podgląd preview",
+        "16|Profile|Profiles|dom praca home work reguły ssid monitor",
+        "17|Wysoki kontrast|High contrast|dostepnosc dostępność accessibility contrast",
+        "17|Ograniczenie animacji|Reduce motion|dostępność animations",
+        "17|Czytanie na głos|Speech|czytnik ekranu screen reader mowa spd-say espeak",
+        "18|Zamknięcie klapy|Lid close|laptop pokrywa uspienie uśpienie zamkniecie logind",
+        "18|Hibernacja|Hibernation|swap resume",
+        "18|Bateria niski poziom|Low battery|ostrzeżenie krytyczny critical",
+        "18|Profil energii|Power profile|power-profiles-daemon wydajność oszczędzanie performance",
+        "6|Historia powiadomień|Notification history|centrum notification center",
+        "6|Grupowanie powiadomień|Notification grouping|aplikacja group",
+        "6|Przyciski akcji w powiadomieniach|Notification actions|buttons",
+        "6|Dźwięk powiadomień|Notification sound|sound dzwiek dzwonek canberra",
+        "6|Czytnik linii papilarnych|Fingerprint|fprintd odcisk blokada lock",
+        "6|Powiadomienia i multimedia na blokadzie|Lock screen notifications and media|podgląd preview",
+        "7|Konflikty skrótów|Shortcut conflicts|klawisze duplikaty keybind"
+    ]
+]
+
+!! ---------------------------------------------------------------- 9: panel, dok, widzety
+fun page_ext_panel(s: SState) -> Element [
+    let c = s.c.clone()
+    let th = s.th.clone()
+    let tray: List<Element> = [ r_toggle(s.clone(), tr(c.clone(), "Ikony zasobnika (tray)", "Tray icons"), tr(c.clone(), "Discord, Steam, nm-applet, blueman... (moduł „tray”)", "Discord, Steam, nm-applet, blueman... (“tray” module)"), "panel.tray"), r_pick(s.clone(), tr(c.clone(), "Kliknięcie ikony", "Icon click"), tr(c.clone(), "Menu: pokaż menu aplikacji (potrzebne np. dla nm-applet)", "Menu: show the app menu (needed e.g. for nm-applet)"), "panel.tray_click") ]
+    let p2: List<Element> = [ r_toggle(s.clone(), tr(c.clone(), "Drugi panel", "Second panel"), "", "panel2.enabled"), r_pick(s.clone(), tr(c.clone(), "Położenie", "Position"), "", "panel2.position"), r_slider(s.clone(), tr(c.clone(), "Wysokość", "Height"), "", "panel2.height", 24.0, 64.0, " px"), r_text(s.clone(), tr(c.clone(), "Lewa strona", "Left side"), "", "panel2.left", "tasks"), r_text(s.clone(), tr(c.clone(), "Środek", "Center"), "", "panel2.center", ""), r_text(s.clone(), tr(c.clone(), "Prawa strona", "Right side"), "", "panel2.right", "desktops") ]
+    let dk: List<Element> = [ r_toggle(s.clone(), tr(c.clone(), "Dok", "Dock"), "", "dock.enabled"), r_pick(s.clone(), tr(c.clone(), "Położenie", "Position"), "", "dock.position"), r_slider(s.clone(), tr(c.clone(), "Rozmiar ikon", "Icon size"), "", "dock.size", 28.0, 96.0, " px"), r_text(s.clone(), tr(c.clone(), "Przypięte aplikacje", "Pinned apps"), tr(c.clone(), "nazwy po przecinku, np. firefox,thunar,foot", "comma separated, e.g. firefox,thunar,foot"), "dock.apps", "firefox,foot"), r_toggle(s.clone(), tr(c.clone(), "Pokaż uruchomione", "Show running apps"), "", "dock.show_running") ]
+    let wd: List<Element> = [ r_text(s.clone(), tr(c.clone(), "Miasto (pogoda)", "City (weather)"), tr(c.clone(), "puste = widżet pogody wyłączony; dane z wttr.in", "empty = weather widget off; data from wttr.in"), "widgets.weather_city", "Warszawa"), r_pick(s.clone(), tr(c.clone(), "Jednostki", "Units"), "", "widgets.weather_units"), r_slider(s.clone(), tr(c.clone(), "Odświeżanie pogody", "Weather refresh"), "", "widgets.weather_interval", 5.0, 120.0, " min"), r_text(s.clone(), tr(c.clone(), "Odtwarzacz (playerctl -p)", "Player (playerctl -p)"), tr(c.clone(), "puste = dowolny aktywny", "empty = any active player"), "widgets.media_player", ""), r_slider(s.clone(), tr(c.clone(), "Odświeżanie CPU/RAM/temp.", "CPU/RAM/temp refresh"), "", "widgets.sensors_interval", 1.0, 10.0, " s") ]
+    let mods = tr(c.clone(), "Moduły do wpisania w listy paneli: launcher, tasks, clock, date, status, power, lock, settings, tray, notifications, cpu, memory, temperature, media, weather, desktops, clipboard, overview", "Modules for the panel lists: launcher, tasks, clock, date, status, power, lock, settings, tray, notifications, cpu, memory, temperature, media, weather, desktops, clipboard, overview")
+    end column([ page_head(s.clone(), 9), text(mods).size(12.0).color(th.p.subtext), group(th.clone(), tr(c.clone(), "Zasobnik", "Tray"), tray), group(th.clone(), tr(c.clone(), "Drugi panel", "Second panel"), p2), group(th.clone(), tr(c.clone(), "Dok", "Dock"), dk), group(th.clone(), tr(c.clone(), "Widżety", "Widgets"), wd) ]).spacing(20.0).fill_width()
+]
+
+!! ---------------------------------------------------------------- 10: siec i Bluetooth
+fun page_ext_network(s: SState) -> Element [
+    let c = s.c.clone()
+    let th = s.th.clone()
+    let n = net_get()
+    let st = tr(c.clone(), "brak połączenia", "not connected")
+    if n.kind == "wifi" [
+        st = "Wi-Fi: " + n.name
+    ]
+    if n.kind == "ethernet" [
+        st = tr(c.clone(), "Przewodowe: ", "Wired: ") + n.name
+    ]
+    let a: List<Element> = [ xinfo(s.clone(), tr(c.clone(), "Stan", "Status"), st), xbtn(s.clone(), "Wi-Fi", tr(c.clone(), "Lista sieci, hasło, rozłączanie", "Network list, password, disconnect"), tr(c.clone(), "Otwórz", "Open"), "x_wifi"), xbtn(s.clone(), "Bluetooth", tr(c.clone(), "Lista urządzeń, parowanie, łączenie", "Device list, pairing, connecting"), tr(c.clone(), "Otwórz", "Open"), "x_bt") ]
+    if hw_which("nm-connection-editor") [
+        a.push(xbtn(s.clone(), tr(c.clone(), "Zaawansowane połączenia", "Advanced connections"), "VPN, statyczne IP, 802.1X", tr(c.clone(), "Edytor", "Editor"), "x_nmedit"))
+    ]
+    let miss: List<Element> = []
+    if not hw_which("nmcli") [
+        miss.push(xinfo(s.clone(), "nmcli", tr(c.clone(), "brak - zainstaluj NetworkManager", "missing - install NetworkManager")))
+    ]
+    if not hw_which("bluetoothctl") [
+        miss.push(xinfo(s.clone(), "bluetoothctl", tr(c.clone(), "brak - zainstaluj bluez", "missing - install bluez")))
+    ]
+    let kids: List<Element> = [ page_head(s.clone(), 10), group(th.clone(), "", a) ]
+    if miss.len() > 0 [
+        kids.push(group(th.clone(), tr(c.clone(), "Brakujące narzędzia", "Missing tools"), miss))
+    ]
+    end column(kids).spacing(20.0).fill_width()
+]
+
+!! ---------------------------------------------------------------- 11: dzwiek
+fun page_ext_sound(s: SState) -> Element [
+    let c = s.c.clone()
+    let th = s.th.clone()
+    let def = trim(gui_run("pactl", ["get-default-sink"]))
+    if def == "" [
+        def = "-"
+    ]
+    let a: List<Element> = [ xinfo(s.clone(), tr(c.clone(), "Głośność", "Volume"), (vol_get() as Str) + "%"), xinfo(s.clone(), tr(c.clone(), "Wyjście domyślne", "Default output"), short_title(def.clone(), 44)), xbtn(s.clone(), tr(c.clone(), "Mikser", "Mixer"), tr(c.clone(), "Wybór urządzeń wejścia/wyjścia i głośność każdej aplikacji", "Pick input/output devices and set each application's volume"), tr(c.clone(), "Otwórz", "Open"), "x_audio") ]
+    if not have_pactl() [
+        a.push(xinfo(s.clone(), "pactl", tr(c.clone(), "brak - zainstaluj pipewire-pulse lub pulseaudio-utils", "missing - install pipewire-pulse or pulseaudio-utils")))
+    ]
+    end column([ page_head(s.clone(), 11), group(th.clone(), "", a) ]).spacing(20.0).fill_width()
+]
+
+!! ---------------------------------------------------------------- 12: drukarki
+fun page_ext_printers(s: SState) -> Element [
+    let c = s.c.clone()
+    let th = s.th.clone()
+    let rows: List<Element> = []
+    if hw_which("lpstat") [
+        let lines = s_split(gui_run("lpstat", ["-p", "-d"]), "\n")
+        let i = 0
+        while i < lines.len() [
+            let ln = trim(lines[i].clone())
+            if ln != "" [
+                rows.push(srow(th.clone(), short_title(ln.clone(), 70), "", text("")))
+            ]
+            i = i + 1
+        ]
+        if rows.len() == 0 [
+            rows.push(xinfo(s.clone(), tr(c.clone(), "Drukarki", "Printers"), tr(c.clone(), "brak skonfigurowanych drukarek", "no printers configured")))
+        ]
+    ] else [
+        rows.push(xinfo(s.clone(), "CUPS", tr(c.clone(), "brak - zainstaluj cups", "missing - install cups")))
+    ]
+    let acts: List<Element> = [ xbtn(s.clone(), tr(c.clone(), "Dodaj / zarządzaj drukarkami", "Add / manage printers"), tr(c.clone(), "system-config-printer albo panel CUPS (localhost:631)", "system-config-printer or the CUPS web UI (localhost:631)"), tr(c.clone(), "Otwórz", "Open"), "x_printers") ]
+    end column([ page_head(s.clone(), 12), group(th.clone(), tr(c.clone(), "Zainstalowane", "Installed"), rows), group(th.clone(), "", acts) ]).spacing(20.0).fill_width()
+]
+
+!! ---------------------------------------------------------------- 13: uzytkownicy
+fun page_ext_users(s: SState) -> Element [
+    let c = s.c.clone()
+    let th = s.th.clone()
+    let me = hw_user()
+    let groups = trim(gui_run("id", ["-Gn"]))
+    let a: List<Element> = [ xinfo(s.clone(), tr(c.clone(), "Zalogowany", "Logged in"), me.clone()), xinfo(s.clone(), tr(c.clone(), "Katalog domowy", "Home"), home_dir()), xinfo(s.clone(), tr(c.clone(), "Grupy", "Groups"), short_title(groups.clone(), 52)), xbtn(s.clone(), tr(c.clone(), "Hasło", "Password"), tr(c.clone(), "Zmiana hasła w terminalu (passwd)", "Change the password in a terminal (passwd)"), tr(c.clone(), "Zmień", "Change"), "x_passwd") ]
+    let users: List<Element> = []
+    let lines = s_split(gui_run("sh", ["-c", "awk -F: '$3>=1000 && $3<65000 {print $1 \" \" $7}' /etc/passwd"]), "\n")
+    let i = 0
+    while i < lines.len() [
+        let ln = trim(lines[i].clone())
+        if ln != "" [
+            users.push(srow(th.clone(), s_split(ln.clone(), " ")[0].clone(), "", text(short_title(ln.clone(), 40)).size(12.0).color(th.p.subtext)))
+        ]
+        i = i + 1
+    ]
+    let mg: List<Element> = [ xbtn(s.clone(), tr(c.clone(), "Dodawanie i usuwanie kont", "Adding and removing accounts"), tr(c.clone(), "wymaga uprawnień administratora (np. adduser / userdel w terminalu)", "needs administrator rights (e.g. adduser / userdel in a terminal)"), tr(c.clone(), "Menedżer", "Manager"), "x_users") ]
+    end column([ page_head(s.clone(), 13), group(th.clone(), "", a), group(th.clone(), tr(c.clone(), "Konta lokalne", "Local accounts"), users), group(th.clone(), "", mg) ]).spacing(20.0).fill_width()
+]
+
+!! ---------------------------------------------------------------- 14: aplikacje domyslne (xdg-mime)
+fun da_mimes() -> List<Str> [
+    end ["x-scheme-handler/http", "x-scheme-handler/mailto", "inode/directory", "text/plain", "image/png", "application/pdf", "video/mp4", "audio/mpeg"]
+]
+
+fun da_label(c: Conf, i: Int) -> Str [
+    let l = [tr(c.clone(), "Przeglądarka", "Web browser"), tr(c.clone(), "Poczta", "Mail"), tr(c.clone(), "Pliki", "Files"), tr(c.clone(), "Tekst", "Text"), tr(c.clone(), "Obrazy", "Images"), "PDF", tr(c.clone(), "Wideo", "Video"), tr(c.clone(), "Muzyka", "Music")]
+    end l[iclamp(i, 0, 7)].clone()
+]
+
+!! pliki .desktop obslugujace dany typ MIME: lista "plik.desktop"
+fun da_candidates(mime: Str) -> List<Str> [
+    let out: List<Str> = []
+    let cmd = "grep -l -s '^MimeType=.*" + mime + "' /usr/share/applications/*.desktop /usr/local/share/applications/*.desktop $HOME/.local/share/applications/*.desktop 2>/dev/null"
+    let lines = s_split(gui_run("sh", ["-c", cmd]), "\n")
+    let i = 0
+    while i < lines.len() [
+        let ln = trim(lines[i].clone())
+        if ln != "" [
+            let parts = s_split(ln.clone(), "/")
+            let f = parts[parts.len() - 1].clone()
+            if not list_has(out.clone(), f.clone()) [
+                out.push(f)
+            ]
+        ]
+        i = i + 1
+    ]
+    end sort_strs(out)
+]
+
+fun da_name(file: Str) -> Str [
+    let o = gui_run("sh", ["-c", "grep -h -m1 '^Name=' /usr/share/applications/" + file + " $HOME/.local/share/applications/" + file + " 2>/dev/null | head -n1"])
+    let n = trim(o)
+    if s_starts(n.clone(), "Name=") [
+        end short_title(s_sub(n.clone(), 5, slen(n.clone())), 34)
+    ]
+    end file
+]
+
+fun page_ext_defaults(s: SState) -> Element [
+    let c = s.c.clone()
+    let th = s.th.clone()
+    if not hw_which("xdg-mime") [
+        end column([ page_head(s.clone(), 14), group(th.clone(), "", [ xinfo(s.clone(), "xdg-mime", tr(c.clone(), "brak - zainstaluj xdg-utils", "missing - install xdg-utils")) ]) ]).spacing(20.0).fill_width()
+    ]
+    let mimes = da_mimes()
+    let rows: List<Element> = []
+    let i = 0
+    while i < mimes.len() [
+        let cur = trim(gui_run("xdg-mime", ["query", "default", mimes[i].clone()]))
+        let cands = da_candidates(mimes[i].clone())
+        let labels: List<Str> = []
+        let k = 0
+        while k < cands.len() [
+            labels.push(da_name(cands[k].clone()))
+            k = k + 1
+        ]
+        let shown = cur
+        if shown == "" [
+            shown = tr(c.clone(), "(nie ustawiono)", "(not set)")
+        ]
+        let q = 0
+        while q < cands.len() [
+            if cands[q] == cur [
+                shown = labels[q].clone()
+            ]
+            q = q + 1
+        ]
+        if labels.len() > 0 [
+            rows.push(srow(th.clone(), da_label(c.clone(), i), mimes[i].clone(), pick_list(labels, shown).on_select("da:" + (i as Str)).width(fixed(300.0))))
+        ] else [
+            rows.push(srow(th.clone(), da_label(c.clone(), i), mimes[i].clone(), text(shown).size(12.0).color(th.p.subtext)))
+        ]
+        i = i + 1
+    ]
+    end column([ page_head(s.clone(), 14), group(th.clone(), "", rows) ]).spacing(20.0).fill_width()
+]
+
+!! ---------------------------------------------------------------- 15: motywy
+fun page_ext_themes(s: SState) -> Element [
+    let c = s.c.clone()
+    let th = s.th.clone()
+    let files = theme_files()
+    let rows: List<Element> = []
+    let i = 0
+    while i < files.len() [
+        rows.push(srow(th.clone(), theme_name_of(files[i].clone()), "", button(tr(c.clone(), "Zastosuj (podgląd na żywo)", "Apply (live preview)")).on_press("th_apply:" + (i as Str))))
+        i = i + 1
+    ]
+    if files.len() == 0 [
+        rows.push(xinfo(s.clone(), tr(c.clone(), "Brak motywów", "No themes"), themes_dir()))
+    ]
+    let prev = cget(s.c.clone(), "ui.theme_prev")
+    let live: List<Element> = []
+    if prev != "" [
+        live.push(srow(th.clone(), tr(c.clone(), "Podgląd aktywny", "Preview active"), tr(c.clone(), "Zachowaj motyw albo wróć do poprzednich ustawień", "Keep the theme or go back to the previous settings"), row([ button(tr(c.clone(), "Cofnij", "Revert")).on_press("th_revert"), button(tr(c.clone(), "Zachowaj", "Keep")).on_press("th_keep").class("primary") ]).spacing(8.0)))
+    ]
+    let io: List<Element> = [ xtext(s.clone(), tr(c.clone(), "Eksportuj biezacy wyglad", "Export the current look"), tr(c.clone(), "nazwa motywu → ~/.config/hwde/themes/<nazwa>.hwtheme", "theme name → ~/.config/hwde/themes/<name>.hwtheme"), "theme_name", "moj-motyw", "th_name"), xbtn(s.clone(), "", "", tr(c.clone(), "Eksportuj", "Export"), "th_export"), xtext(s.clone(), tr(c.clone(), "Importuj z pliku", "Import from a file"), tr(c.clone(), "ścieżka do pliku .hwtheme", "path to a .hwtheme file"), "theme_path", "/home/ja/motyw.hwtheme", "th_path"), xbtn(s.clone(), "", tr(c.clone(), "Importowane są tylko wygląd, tapeta, panel i okna - nigdy skróty ani autostart.", "Only look, wallpaper, panel and windows are imported - never shortcuts or autostart."), tr(c.clone(), "Importuj", "Import"), "th_import") ]
+    let kids: List<Element> = [ page_head(s.clone(), 15), group(th.clone(), tr(c.clone(), "Zapisane motywy", "Saved themes"), rows) ]
+    if live.len() > 0 [
+        kids.push(group(th.clone(), "", live))
+    ]
+    kids.push(group(th.clone(), tr(c.clone(), "Import i eksport (jeden plik)", "Import & export (single file)"), io))
+    if s.status != "" [
+        kids.push(text(s.status.clone()).size(13.0).color(th.p.subtext))
+    ]
+    end column(kids).spacing(20.0).fill_width()
+]
+
+!! ---------------------------------------------------------------- 16: profile
+fun page_ext_profiles(s: SState) -> Element [
+    let c = s.c.clone()
+    let th = s.th.clone()
+    let act = profile_active()
+    let l = profile_list()
+    let rows: List<Element> = []
+    let i = 0
+    while i < l.len() [
+        let ctl = row([ button(tr(c.clone(), "Aktywuj", "Activate")).on_press("pf_set:" + (i as Str)), button("").with_icon("trash").on_press("pf_del:" + (i as Str)).class("ghost icon") ]).spacing(6.0)
+        let name = l[i].clone()
+        if name == act [
+            name = name + "  ✓"
+        ]
+        rows.push(srow(th.clone(), name, "", ctl))
+        i = i + 1
+    ]
+    if l.len() == 0 [
+        rows.push(xinfo(s.clone(), tr(c.clone(), "Brak profili", "No profiles"), tr(c.clone(), "zapisz bieżące ustawienia jako profil poniżej", "save the current settings as a profile below")))
+    ]
+    let ctl2: List<Element> = [ xbtn(s.clone(), tr(c.clone(), "Aktywny profil", "Active profile"), tr(c.clone(), "Profil nakłada swoje klucze na hwde.conf (plik bazowy się nie zmienia)", "A profile overlays its keys on hwde.conf (the base file is not changed)"), tr(c.clone(), "Wyłącz profil", "Turn profile off"), "pf_none"), xtext(s.clone(), tr(c.clone(), "Zapisz bieżące ustawienia jako profil", "Save the current settings as a profile"), "", "profile_name", "dom", "pf_name"), xbtn(s.clone(), "", "", tr(c.clone(), "Zapisz profil", "Save profile"), "pf_save") ]
+    let auto: List<Element> = [ r_toggle(s.clone(), tr(c.clone(), "Przełączaj automatycznie", "Switch automatically"), "", "profiles.auto"), r_text(s.clone(), tr(c.clone(), "Reguły", "Rules"), tr(c.clone(), "np. dom:ssid=MojaSiec;praca:output=DP-1;kino:outputs=2", "e.g. home:ssid=MyNet;work:output=DP-1;tv:outputs=2"), "profiles.rules", "dom:ssid=MojaSiec") ]
+    end column([ page_head(s.clone(), 16), group(th.clone(), tr(c.clone(), "Profile", "Profiles"), rows), group(th.clone(), "", ctl2), group(th.clone(), tr(c.clone(), "Automatyczne przełączanie (monitor / sieć Wi-Fi)", "Automatic switching (monitor / Wi-Fi network)"), auto) ]).spacing(20.0).fill_width()
+]
+
+!! ---------------------------------------------------------------- 17: dostepnosc
+fun page_ext_a11y(s: SState) -> Element [
+    let c = s.c.clone()
+    let th = s.th.clone()
+    let a: List<Element> = [ r_pick(s.clone(), tr(c.clone(), "Kontrast", "Contrast"), tr(c.clone(), "Wysoki kontrast: czarno-biała paleta, grube obramowanie fokusu", "High contrast: black/white palette, thick focus outline"), "appearance.contrast"), r_toggle(s.clone(), tr(c.clone(), "Ogranicz animacje", "Reduce motion"), "", "appearance.reduce_motion"), r_slider(s.clone(), tr(c.clone(), "Skala czcionek", "Font scale"), "", "appearance.font_scale", 0.8, 2.0, "x"), r_toggle(s.clone(), tr(c.clone(), "Czytaj powiadomienia na głos", "Read notifications aloud"), tr(c.clone(), "przez spd-say lub espeak-ng", "via spd-say or espeak-ng"), "a11y.speak") ]
+    let note = tr(c.clone(), "Nawigacja klawiaturą: Tab / Shift+Tab przechodzą między kontrolkami, Enter aktywuje, Esc zamyka okienka. Pełna obsługa czytnika ekranu przez AT-SPI (Orca) nie jest jeszcze zaimplementowana - zamiast tego dostępne jest czytanie powiadomień na głos.", "Keyboard navigation: Tab / Shift+Tab move between controls, Enter activates, Esc closes popups. Full screen-reader support through AT-SPI (Orca) is not implemented yet - reading notifications aloud is offered instead.")
+    let tools: List<Element> = [ xinfo(s.clone(), "spd-say", yes_or_no(c.clone(), hw_which("spd-say"))), xinfo(s.clone(), "espeak-ng", yes_or_no(c.clone(), hw_which("espeak-ng"))) ]
+    end column([ page_head(s.clone(), 17), group(th.clone(), "", a), text(note).size(12.0).color(th.p.subtext), group(th.clone(), tr(c.clone(), "Narzędzia mowy", "Speech tools"), tools) ]).spacing(20.0).fill_width()
+]
+
+fun yes_or_no(c: Conf, b: Bool) -> Str [
+    if b [
+        end tr(c.clone(), "zainstalowane", "installed")
+    ]
+    end tr(c.clone(), "brak", "missing")
+]
+
+!! ---------------------------------------------------------------- 18: zasilanie
+fun page_ext_power(s: SState) -> Element [
+    let c = s.c.clone()
+    let th = s.th.clone()
+    let lid: List<Element> = [ r_pick(s.clone(), tr(c.clone(), "Zamknięcie klapy (na baterii)", "Lid close (on battery)"), tr(c.clone(), "„Domyślnie” zostawia decyzję logind; inne wartości HWDE wykonuje sam (systemd-inhibit)", "“Default” leaves it to logind; other values are handled by HWDE (systemd-inhibit)"), "power.lid_action"), r_pick(s.clone(), tr(c.clone(), "Zamknięcie klapy (na zasilaniu)", "Lid close (on AC)"), "", "power.lid_action_ac") ]
+    let bat: List<Element> = [ r_toggle(s.clone(), tr(c.clone(), "Ostrzeżenie o niskiej baterii", "Low battery warning"), "", "power.low_warning"), r_slider(s.clone(), tr(c.clone(), "Niski poziom", "Low level"), "", "power.low_battery", 5.0, 50.0, "%"), r_slider(s.clone(), tr(c.clone(), "Poziom krytyczny", "Critical level"), "", "power.critical_battery", 1.0, 20.0, "%"), r_pick(s.clone(), tr(c.clone(), "Akcja przy poziomie krytycznym", "Action at critical level"), "", "power.critical_action") ]
+    let info: List<Element> = [ xinfo(s.clone(), tr(c.clone(), "Hibernacja", "Hibernation"), yes_or_no(c.clone(), can_hibernate())), xinfo(s.clone(), "power-profiles-daemon", yes_or_no(c.clone(), have_ppd())) ]
+    if have_ppd() [
+        let cur = power_profile_get()
+        info.push(srow(th.clone(), tr(c.clone(), "Profil energii", "Power profile"), power_profile_label(c.clone(), cur.clone()), row([ button(tr(c.clone(), "Oszczędzanie", "Power saver")).on_press("pp_set:power-saver"), button(tr(c.clone(), "Zrównoważony", "Balanced")).on_press("pp_set:balanced"), button(tr(c.clone(), "Wydajność", "Performance")).on_press("pp_set:performance") ]).spacing(6.0)))
+    ]
+    end column([ page_head(s.clone(), 18), group(th.clone(), tr(c.clone(), "Klapa laptopa", "Laptop lid"), lid), group(th.clone(), tr(c.clone(), "Bateria", "Battery"), bat), group(th.clone(), tr(c.clone(), "Możliwości", "Capabilities"), info) ]).spacing(20.0).fill_width()
+]
+
+fun ext_page(s: SState, i: Int) -> Element [
+    if i == 9 [
+        end page_ext_panel(s.clone())
+    ]
+    if i == 10 [
+        end page_ext_network(s.clone())
+    ]
+    if i == 11 [
+        end page_ext_sound(s.clone())
+    ]
+    if i == 12 [
+        end page_ext_printers(s.clone())
+    ]
+    if i == 13 [
+        end page_ext_users(s.clone())
+    ]
+    if i == 14 [
+        end page_ext_defaults(s.clone())
+    ]
+    if i == 15 [
+        end page_ext_themes(s.clone())
+    ]
+    if i == 16 [
+        end page_ext_profiles(s.clone())
+    ]
+    if i == 17 [
+        end page_ext_a11y(s.clone())
+    ]
+    end page_ext_power(s.clone())
+]
+
+!! ---------------------------------------------------------------- skroty: wykrywanie konfliktow
+!! normalizuje "W-S-t" i "S-W-t" do jednej postaci (modyfikatory posortowane, klawisz bez zmian)
+fun combo_norm(k: Str) -> Str [
+    let parts = s_split(k.clone(), "-")
+    if parts.len() < 2 [
+        end k
+    ]
+    let key = parts[parts.len() - 1].clone()
+    let mods: List<Str> = []
+    let i = 0
+    while i < parts.len() - 1 [
+        mods.push(parts[i].clone())
+        i = i + 1
+    ]
+    end join_strs(sort_strs(mods), "-") + "-" + key
+]
+
+!! lista opisow konfliktow: "W-t: keys.W-t, keys.S-W-t"
+fun key_conflicts(c: Conf) -> List<Str> [
+    let out: List<Str> = []
+    let ks = list_keys(c.clone(), "keys.")
+    let seen: List<Str> = []
+    let i = 0
+    while i < ks.len() [
+        if cget(c.clone(), ks[i].clone()) != "" [
+            let norm = combo_norm(key_of(ks[i].clone()))
+            let dup = ""
+            let k = 0
+            while k < seen.len() [
+                if s_split(seen[k].clone(), "\t")[0] == norm [
+                    dup = s_split(seen[k].clone(), "\t")[1].clone()
+                ]
+                k = k + 1
+            ]
+            if dup != "" [
+                out.push(key_of(ks[i].clone()) + " ⟷ " + dup)
+            ]
+            seen.push(norm + "\t" + key_of(ks[i].clone()))
+        ]
+        i = i + 1
+    ]
+    end out
+]
+
+!! ---------------------------------------------------------------- obsluga komunikatow
+fun ext_update(s: SState, m: Message, now: Int) -> Bool [
+    let id = m.id.clone()
+    let changed = false
+    if id == "x_wifi" [
+        gui_spawn(hw_self(), ["popup", "wifi"])
+    ]
+    if id == "x_bt" [
+        gui_spawn(hw_self(), ["popup", "bluetooth"])
+    ]
+    if id == "x_audio" [
+        gui_spawn(hw_self(), ["popup", "audio"])
+    ]
+    if id == "x_nmedit" [
+        gui_spawn("nm-connection-editor", [])
+    ]
+    if id == "x_printers" [
+        if hw_which("system-config-printer") [
+            gui_spawn("system-config-printer", [])
+        ] else [
+            gui_spawn("xdg-open", ["http://localhost:631/admin"])
+        ]
+    ]
+    if id == "x_passwd" [
+        sh(role_command(s.c.clone(), "terminal") + " -e passwd")
+    ]
+    if id == "x_users" [
+        if hw_which("gnome-control-center") [
+            gui_spawn("gnome-control-center", ["user-accounts"])
+        ] else [
+            sh(role_command(s.c.clone(), "terminal") + " -e sh -c 'echo \"adduser NAZWA / userdel NAZWA (jako root)\"; exec $SHELL'")
+        ]
+    ]
+    !! aplikacje domyslne
+    if s_starts(id.clone(), "da:") [
+        let di = parse_i(s_sub(id.clone(), 3, slen(id.clone())))
+        let mimes = da_mimes()
+        if di >= 0 and di < mimes.len() and m.idx >= 0 [
+            let cands = da_candidates(mimes[di].clone())
+            if m.idx < cands.len() [
+                hw_status("xdg-mime", ["default", cands[m.idx].clone(), mimes[di].clone()])
+                s.status = tr(s.c.clone(), "Ustawiono: ", "Set: ") + cands[m.idx]
+            ]
+        ]
+    ]
+    !! motywy
+    if id == "th_name" [
+        cset(s.c, "ui.theme_name", m.text.clone())
+    ]
+    if id == "th_path" [
+        cset(s.c, "ui.theme_path", m.text.clone())
+    ]
+    if s_starts(id.clone(), "th_apply:") [
+        let ti = parse_i(s_sub(id.clone(), 9, slen(id.clone())))
+        let files = theme_files()
+        if ti >= 0 and ti < files.len() [
+            if cget(s.c.clone(), "ui.theme_prev") == "" [
+                let bk = conf_backup()
+                gui_run("cp", ["-f", css_path(), conf_dir() + "/.prev.css"])
+                cset(s.c, "ui.theme_prev", bk)
+            ]
+            if theme_import(s.c, files[ti].clone()) [
+                changed = true
+                s.status = tr(s.c.clone(), "Podgląd: ", "Preview: ") + theme_name_of(files[ti].clone())
+            ]
+        ]
+    ]
+    if id == "th_keep" [
+        cset(s.c, "ui.theme_prev", "")
+        s.status = tr(s.c.clone(), "Motyw zachowany", "Theme kept")
+    ]
+    if id == "th_revert" [
+        let bk2 = cget(s.c.clone(), "ui.theme_prev")
+        let txt = gui_read_file(bk2.clone())
+        if slen(txt.clone()) > 0 [
+            gui_write_file(conf_path(), txt)
+            if fexists(conf_dir() + "/.prev.css") [
+                gui_run("cp", ["-f", conf_dir() + "/.prev.css", css_path()])
+            ]
+            let fresh = conf_load()
+            s.c = fresh
+            changed = true
+            s.status = tr(s.c.clone(), "Przywrócono poprzednie ustawienia", "Previous settings restored")
+        ]
+    ]
+    if id == "th_export" [
+        let nm = cget(s.c.clone(), "ui.theme_name")
+        let p = theme_export(s.c.clone(), nm, themes_dir())
+        if p != "" [
+            s.status = tr(s.c.clone(), "Zapisano: ", "Saved: ") + p
+        ] else [
+            s.status = tr(s.c.clone(), "Podaj nazwę motywu", "Enter a theme name")
+        ]
+    ]
+    if id == "th_import" [
+        let path = cget(s.c.clone(), "ui.theme_path")
+        if fexists(path.clone()) [
+            if cget(s.c.clone(), "ui.theme_prev") == "" [
+                let bk3 = conf_backup()
+                gui_run("cp", ["-f", css_path(), conf_dir() + "/.prev.css"])
+                cset(s.c, "ui.theme_prev", bk3)
+            ]
+            if theme_import(s.c, path.clone()) [
+                changed = true
+                s.status = tr(s.c.clone(), "Zaimportowano (podgląd) - zachowaj lub cofnij", "Imported (preview) - keep or revert")
+            ] else [
+                s.status = tr(s.c.clone(), "To nie jest plik .hwtheme", "Not a .hwtheme file")
+            ]
+        ] else [
+            s.status = tr(s.c.clone(), "Nie znaleziono pliku", "File not found")
+        ]
+    ]
+    !! profile
+    if id == "pf_name" [
+        cset(s.c, "ui.profile_name", m.text.clone())
+    ]
+    if id == "pf_save" [
+        let nm2 = profile_save_current(conf_load(), cget(s.c.clone(), "ui.profile_name"))
+        if nm2 != "" [
+            s.status = tr(s.c.clone(), "Zapisano profil: ", "Profile saved: ") + nm2
+        ]
+    ]
+    if s_starts(id.clone(), "pf_set:") [
+        let l = profile_list()
+        let pi = parse_i(s_sub(id.clone(), 7, slen(id.clone())))
+        if pi >= 0 and pi < l.len() [
+            profile_set_active(l[pi].clone())
+        ]
+    ]
+    if s_starts(id.clone(), "pf_del:") [
+        let l2 = profile_list()
+        let pj = parse_i(s_sub(id.clone(), 7, slen(id.clone())))
+        if pj >= 0 and pj < l2.len() [
+            profile_delete(l2[pj].clone())
+        ]
+    ]
+    if id == "pf_none" [
+        profile_set_active("")
+    ]
+    if s_starts(id.clone(), "pp_set:") [
+        power_profile_set(s_sub(id.clone(), 7, slen(id.clone())))
+    ]
+    end changed
+]
