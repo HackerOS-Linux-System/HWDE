@@ -6,7 +6,7 @@ include <wallpaper>
 include <tray>
 include <icons>
 include <profiles>
-include <widgets>
+include <hwwidgets>
 include <power>
 include <diag>
 include <desktops>
