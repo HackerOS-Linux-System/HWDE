@@ -1,0 +1,148 @@
+get <bit:gui>
+include <sys>
+include <conf>
+include <sysinfo>
+
+!! ============================================================================
+!! Zasilanie: pokrywa laptopa (logind), hibernacja, profile energii
+!! (power-profiles-daemon), ostrzezenia o niskiej baterii.
+!! Pokrywa: logind domyslnie usypia przy zamknieciu klapy. Gdy power.lid_action
+!! jest inne niz "logind", HWDE zdejmuje te decyzje z logind (blokada inhibit
+!! "handle-lid-switch" przez systemd-inhibit) i sam wykonuje wybrana akcje.
+!! ============================================================================
+fun lid_closed() -> Bool [
+    let o = gui_run("sh", ["-c", "cat /proc/acpi/button/lid/*/state 2>/dev/null"])
+    end s_find(o.clone(), "closed") >= 0
+]
+
+fun has_lid() -> Bool [
+    let o = gui_run("sh", ["-c", "ls /proc/acpi/button/lid 2>/dev/null"])
+    end trim(o) != ""
+]
+
+fun on_ac() -> Bool [
+    let o = gui_run("sh", ["-c", "cat /sys/class/power_supply/A*/online 2>/dev/null"])
+    end s_find(o.clone(), "1") >= 0
+]
+
+fun can_hibernate() -> Bool [
+    let st = gui_read_file("/sys/power/state")
+    if s_find(st.clone(), "disk") < 0 [
+        end false
+    ]
+    let sw = s_split(gui_read_file("/proc/swaps"), "\n")
+    end sw.len() > 2
+]
+
+fun do_hibernate() [
+    sh("systemctl hibernate || loginctl hibernate")
+]
+
+!! akcje: suspend | hibernate | lock | poweroff | nothing
+fun power_do(action: Str) [
+    if action == "suspend" [
+        do_lock()
+        hw_sleep_ms(300)
+        do_suspend()
+    ]
+    if action == "hibernate" [
+        do_lock()
+        hw_sleep_ms(300)
+        do_hibernate()
+    ]
+    if action == "lock" [
+        do_lock()
+    ]
+    if action == "poweroff" [
+        do_poweroff()
+    ]
+]
+
+fun lid_action_now(c: Conf) -> Str [
+    if on_ac() [
+        end cget(c.clone(), "power.lid_action_ac")
+    ]
+    end cget(c.clone(), "power.lid_action")
+]
+
+!! utrzymuje (lub zwalnia) blokade logind dla pokrywy zgodnie z konfiguracja
+fun lid_inhibit_sync(c: Conf) [
+    if not hw_which("systemd-inhibit") [
+        end
+    ]
+    let held = hw_status("pgrep", ["-f", "HWDE handles lid"]) == 0
+    if cget(c.clone(), "power.lid_action") == "logind" [
+        if held [
+            hw_status("pkill", ["-f", "HWDE handles lid"])
+        ]
+        end
+    ]
+    if not held [
+        gui_spawn("systemd-inhibit", ["--what=handle-lid-switch", "--who=HWDE", "--why=HWDE handles lid", "--mode=block", "sleep", "infinity"])
+    ]
+]
+
+!! ---------------------------------------------------------------- profile energii
+fun have_ppd() -> Bool [
+    end hw_which("powerprofilesctl")
+]
+
+fun power_profile_get() -> Str [
+    if not have_ppd() [
+        end ""
+    ]
+    end trim(gui_run("powerprofilesctl", ["get"]))
+]
+
+fun power_profile_next(cur: Str) -> Str [
+    if cur == "power-saver" [
+        end "balanced"
+    ]
+    if cur == "balanced" [
+        end "performance"
+    ]
+    end "power-saver"
+]
+
+fun power_profile_set(p: Str) [
+    if have_ppd() [
+        hw_status("powerprofilesctl", ["set", p])
+    ]
+]
+
+fun power_profile_label(c: Conf, p: Str) -> Str [
+    if p == "power-saver" [
+        end tr(c.clone(), "Oszczędzanie", "Power saver")
+    ]
+    if p == "performance" [
+        end tr(c.clone(), "Wydajność", "Performance")
+    ]
+    if p == "balanced" [
+        end tr(c.clone(), "Zrównoważony", "Balanced")
+    ]
+    end p
+]
+
+!! ---------------------------------------------------------------- bateria
+!! warned: 0 brak, 1 niski poziom, 2 krytyczny. Zwraca nowy stan.
+fun battery_check(c: Conf, bat: Int, charging: Bool, warned: Int) -> Int [
+    if bat < 0 or charging [
+        end 0
+    ]
+    let low = cget_i(c.clone(), "power.low_battery")
+    let crit = cget_i(c.clone(), "power.critical_battery")
+    if crit > 0 and bat <= crit and warned < 2 [
+        hw_notify_send("HWDE", tr(c.clone(), "Bateria krytycznie niska", "Battery critically low"), (bat as Str) + "% - " + tr(c.clone(), "podłącz zasilacz", "plug in the charger"), 2, 0)
+        let act = cget(c.clone(), "power.critical_action")
+        if act != "" and act != "nothing" [
+            hw_sleep_ms(1500)
+            power_do(act)
+        ]
+        end 2
+    ]
+    if cget_b(c.clone(), "power.low_warning") and low > 0 and bat <= low and warned < 1 [
+        hw_notify_send("HWDE", tr(c.clone(), "Niski poziom baterii", "Low battery"), (bat as Str) + "%", 2, 0)
+        end 1
+    ]
+    end warned
+]
