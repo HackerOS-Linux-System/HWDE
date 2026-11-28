@@ -376,7 +376,7 @@ fun sort_strs(l: List<Str>) -> List<Str> [
     end a
 ]
 
-fun dget(d: Dict<Str, Str>, k: Str) -> Str [
+fun cdget(d: Dict<Str, Str>, k: Str) -> Str [
     match d.fetch(k) [
         Some(v) -> [
             end v
@@ -582,7 +582,7 @@ fun conf_apply_vars(c: Conf, vals: Dict<Str, Str>) [
     let i = 0
     while i < names.len() [
         let n = names[i].clone()
-        let v = dget(vals.clone(), n.clone())
+        let v = cdget(vals.clone(), n.clone())
         if n == "display_scale" [
             !! "eDP-1:1.5 HDMI-A-1:1.25"
             let words = s_split(v.clone(), " ")
