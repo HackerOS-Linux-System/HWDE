@@ -169,7 +169,7 @@ fun initial_of(name: Str) -> Str [
     end gui_upper(s_sub(name.clone(), 0, 1))
 ]
 
-fun launcher_ui(c: Conf, th: Theme, query: Str, results: List<AppEntry>, sel: Int) -> Element [
+fun launcher_ui(c: Conf, th: Theme, query: Str, results: List<AppEntry>, sel: Int, calc: Str) -> Element [
     let rows: List<Element> = []
     let shown = 0
     let first = 0
@@ -179,7 +179,12 @@ fun launcher_ui(c: Conf, th: Theme, query: Str, results: List<AppEntry>, sel: In
     let i = first
     while i < results.len() and shown < 8 [
         let it = results[i].clone()
-        let line = row([ avatar(initial_of(it.name.clone()), 32.0, th.clone()), column([ text(it.name.clone()).bold().size(14.0), text(short_title(it.comment.clone(), 64)).size(12.0).color(th.p.subtext) ]).spacing(1.0).fill_width() ]).spacing(12.0).align_y(1).fill_width()
+        let lead = avatar(initial_of(it.name.clone()), 32.0, th.clone())
+        let ipath = hw_icon_find(it.icon.clone(), 32, icon_theme_pref(c.clone()), "")
+        if ipath != "" [
+            lead = container(icon_image(ipath, 32.0)).size_px(32.0, 32.0)
+        ]
+        let line = row([ lead, column([ text(it.name.clone()).bold().size(14.0), text(short_title(it.comment.clone(), 64)).size(12.0).color(th.p.subtext) ]).spacing(1.0).fill_width() ]).spacing(12.0).align_y(1).fill_width()
         let b = button_with(line).on_press("run:" + (i as Str)).class("ghost").fill_width().padding_xy(10.0, 7.0)
         b.st.ax = 0
         if i == sel [
@@ -189,13 +194,22 @@ fun launcher_ui(c: Conf, th: Theme, query: Str, results: List<AppEntry>, sel: In
         shown = shown + 1
         i = i + 1
     ]
-    if results.len() == 0 [
+    if s_starts(query.clone(), "=") [
+        if calc == "" [
+            rows.push(text(tr(c.clone(), "Wpisz działanie, np. =2+2*3 albo =sqrt(16)/3", "Type an expression, e.g. =2+2*3 or =sqrt(16)/3")).color(th.p.muted).padding(12.0))
+        ] else [
+            let big = row([ text("=").size(26.0).color(th.p.subtext), text(calc.clone()).size(30.0).bold().fill_width(), icon("copy").size(18.0).color(th.p.subtext) ]).spacing(12.0).align_y(1).fill_width()
+            let cb = button_with(big).on_press("run_sel").class("ghost").fill_width().padding_xy(14.0, 12.0)
+            cb.st.ax = 0
+            rows.push(cb)
+        ]
+    ] elif results.len() == 0 [
         rows.push(text(tr(c.clone(), "Brak wyników", "No results")).color(th.p.muted).padding(12.0))
     ]
-    let search = row([ icon("search").size(18.0).color(th.p.subtext), text_input(tr(c.clone(), "Szukaj aplikacji lub wpisz > polecenie…", "Search apps or type > command…"), query).id("search").on_input("q").on_submit("run_sel").fill_width() ]).spacing(10.0).align_y(1).fill_width()
-    let hint = text(tr(c.clone(), "↑↓ wybór   Enter uruchom   Esc zamknij", "↑↓ select   Enter run   Esc close")).size(11.0).color(th.p.muted)
+    let search = row([ icon("search").size(18.0).color(th.p.subtext), text_input(tr(c.clone(), "Szukaj aplikacji, > polecenie lub =działanie…", "Search apps, > command or =math…"), query).id("search").on_input("q").on_submit("run_sel").fill_width() ]).spacing(10.0).align_y(1).fill_width()
+    let hint = text(tr(c.clone(), "↑↓ wybór   Enter uruchom (=wynik: kopiuj)   Esc zamknij", "↑↓ select   Enter run (=result: copy)   Esc close")).size(11.0).color(th.p.muted)
     let box = column([ search, rule(), column(rows).spacing(2.0).fill_width(), hint ]).spacing(12.0).fill_width()
-    let card = solid_card(box, th.clone(), 600.0)
+    let card = solid_card(box, th.clone(), 720.0)
     let pos = container(card).fill_all().align_x(1).align_y(0).padding_4(110.0, 0.0, 0.0, 0.0)
     end stack([ backdrop(true), pos ])
 ]
@@ -204,8 +218,9 @@ fun run_launcher() [
     if hw_single("popup", 0) == 0 [
         end
     ]
-    let c = conf_load()
+    let c = conf_live()
     let th = hw_theme(c.clone())
+    hw_icon_prepare(icon_theme_pref(c.clone()))
     let app = popup_app(c.clone())
     let id = app.open_window("layer", "launcher", 0, 0, overlay_opts("hwde-launcher"))
     if id < 0 [
@@ -218,6 +233,7 @@ fun run_launcher() [
     let sel = 0
     let results = apps_search(apps.clone(), "", hist.clone())
     let focused = false
+    let calc = ""
     while app.running() [
         if not focused [
             app.focus_id(id, "search")
@@ -225,14 +241,18 @@ fun run_launcher() [
         ]
         let launch = -1
         let cmd = ""
-        for m in app.frame1(launcher_ui(c.clone(), th.clone(), query.clone(), results.clone(), sel)) [
+        for m in app.frame1(launcher_ui(c.clone(), th.clone(), query.clone(), results.clone(), sel, calc.clone())) [
             if m.id == "bg" [
                 app.quit()
             ]
             if m.id == "q" [
                 query = m.text.clone()
                 sel = 0
-                if s_starts(query.clone(), ">") [
+                calc = ""
+                if s_starts(query.clone(), "=") [
+                    results = []
+                    calc = hw_calc(s_sub(query.clone(), 1, slen(query.clone())))
+                ] elif s_starts(query.clone(), ">") [
                     results = []
                 ] else [
                     results = apps_search(apps.clone(), trim(query.clone()), hist.clone())
@@ -250,7 +270,16 @@ fun run_launcher() [
                 ]
             ]
             if m.id == "run_sel" [
-                if s_starts(query.clone(), ">") [
+                if s_starts(query.clone(), "=") [
+                    if calc != "" [
+                        if hw_which("wl-copy") [
+                            sh("printf %s '" + calc + "' | wl-copy")
+                        ] else [
+                            hw_notify_send("HWDE", tr(c.clone(), "Wynik: ", "Result: ") + calc, tr(c.clone(), "Zainstaluj wl-clipboard, aby kopiować wynik", "Install wl-clipboard to copy the result"), 1, 6000)
+                        ]
+                    ]
+                    app.quit()
+                ] elif s_starts(query.clone(), ">") [
                     cmd = trim(s_sub(query.clone(), 1, slen(query.clone())))
                 ] elif results.len() > 0 [
                     launch = sel
@@ -337,6 +366,11 @@ fun quick_ui(c: Conf, th: Theme, q: Quick) -> Element [
     ]
     let r2: List<Element> = [ tile(tr(c.clone(), "Motyw", "Theme"), ds, "moon", q.dark, "t_dark", th.clone()), tile(tr(c.clone(), "Nie przeszkadzać", "Do not disturb"), dn, "bell-off", q.dnd, "t_dnd", th.clone()) ]
     kids.push(row(r2).spacing(8.0).fill_width())
+    if have_ppd() [
+        let pp = power_profile_get()
+        kids.push(row([ tile(tr(c.clone(), "Profil energii", "Power profile"), power_profile_label(c.clone(), pp), "battery", pp == "performance", "t_ppd", th.clone()) ]).spacing(8.0).fill_width())
+    ]
+    kids.push(row([ button(tr(c.clone(), "Wi-Fi ›", "Wi-Fi ›")).on_press("open_wifi").class("ghost"), button(tr(c.clone(), "Bluetooth ›", "Bluetooth ›")).on_press("open_bt").class("ghost"), button(tr(c.clone(), "Dźwięk ›", "Sound ›")).on_press("open_audio").class("ghost") ]).spacing(4.0).fill_width())
     if q.vol >= 0 [
         let vi = vol_icon(q.vol, q.muted)
         let sl = slider(0.0, 100.0, fclamp(q.vol as Float, 0.0, 100.0)).on_change("vol").fill_width()
@@ -358,7 +392,7 @@ fun quick_ui(c: Conf, th: Theme, q: Quick) -> Element [
 ]
 
 fun quick_load() -> Quick [
-    let c = conf_load()
+    let c = conf_live()
     end Quick(vol_get(), vol_muted(), bright_get(), net_get(), bt_on(), battery_pct(), battery_charging_now(), is_dark(c.clone()), cget_b(c.clone(), "notify.dnd"))
 ]
 
@@ -429,10 +463,13 @@ fun cal_cell(label: Str, is_day: Bool, today: Bool, th: Theme) -> Element [
 ]
 
 fun run_popup(kind: Str) [
+    if run_popup_ext(kind.clone()) [
+        end
+    ]
     if hw_single("popup", 0) == 0 [
         end
     ]
-    let c = conf_load()
+    let c = conf_live()
     let th = hw_theme(c.clone())
     let app = popup_app(c.clone())
     let id = app.open_window("layer", "hwde-" + kind, 0, 0, overlay_opts("hwde-popup"))
@@ -492,7 +529,7 @@ fun run_popup(kind: Str) [
                 q.bt = not q.bt
             ]
             if m.id == "t_dark" [
-                let nc = conf_load()
+                let nc = conf_live()
                 if q.dark [
                     cset(nc, "appearance.mode", "light")
                 ] else [
@@ -505,8 +542,23 @@ fun run_popup(kind: Str) [
                 app.set_theme(th.clone())
                 app.set_css(hw_css(nc.clone(), th.clone()))
             ]
+            if m.id == "t_ppd" [
+                power_profile_set(power_profile_next(power_profile_get()))
+            ]
+            if m.id == "open_wifi" [
+                gui_spawn(hw_self(), ["popup", "wifi"])
+                app.quit()
+            ]
+            if m.id == "open_bt" [
+                gui_spawn(hw_self(), ["popup", "bluetooth"])
+                app.quit()
+            ]
+            if m.id == "open_audio" [
+                gui_spawn(hw_self(), ["popup", "audio"])
+                app.quit()
+            ]
             if m.id == "t_dnd" [
-                let nc2 = conf_load()
+                let nc2 = conf_live()
                 cset_b(nc2, "notify.dnd", not q.dnd)
                 conf_save(nc2.clone())
                 q.dnd = not q.dnd
@@ -542,9 +594,12 @@ fun power_tile(label: Str, ic: Str, msg: Str, key: Str, th: Theme, danger: Bool)
 ]
 
 fun power_ui(c: Conf, th: Theme) -> Element [
-    let tiles = row([ power_tile(tr(c.clone(), "Zablokuj", "Lock"), "lock", "p_lock", "L", th.clone(), false), power_tile(tr(c.clone(), "Uśpij", "Sleep"), "moon", "p_sleep", "S", th.clone(), false), power_tile(tr(c.clone(), "Wyloguj", "Log out"), "log-out", "p_logout", "O", th.clone(), false), power_tile(tr(c.clone(), "Restart", "Restart"), "refresh-cw", "p_reboot", "R", th.clone(), false), power_tile(tr(c.clone(), "Wyłącz", "Shut down"), "power", "p_off", "P", th.clone(), true) ]).spacing(10.0)
+    let tiles = row([ power_tile(tr(c.clone(), "Zablokuj", "Lock"), "lock", "p_lock", "L", th.clone(), false), power_tile(tr(c.clone(), "Uśpij", "Sleep"), "moon", "p_sleep", "S", th.clone(), false), power_tile(tr(c.clone(), "Wyloguj", "Log out"), "log-out", "p_logout", "O", th.clone(), false), power_tile(tr(c.clone(), "Hibernuj", "Hibernate"), "download", "p_hib", "H", th.clone(), false), power_tile(tr(c.clone(), "Restart", "Restart"), "refresh-cw", "p_reboot", "R", th.clone(), false), power_tile(tr(c.clone(), "Wyłącz", "Shut down"), "power", "p_off", "P", th.clone(), true) ]).spacing(10.0)
+    if not can_hibernate() [
+        tiles = row([ power_tile(tr(c.clone(), "Zablokuj", "Lock"), "lock", "p_lock", "L", th.clone(), false), power_tile(tr(c.clone(), "Uśpij", "Sleep"), "moon", "p_sleep", "S", th.clone(), false), power_tile(tr(c.clone(), "Wyloguj", "Log out"), "log-out", "p_logout", "O", th.clone(), false), power_tile(tr(c.clone(), "Restart", "Restart"), "refresh-cw", "p_reboot", "R", th.clone(), false), power_tile(tr(c.clone(), "Wyłącz", "Shut down"), "power", "p_off", "P", th.clone(), true) ]).spacing(10.0)
+    ]
     let box = column([ text(tr(c.clone(), "Zasilanie", "Power")).bold().size(16.0), tiles ]).spacing(16.0).align_x(1)
-    let card = solid_card(box, th.clone(), 600.0)
+    let card = solid_card(box, th.clone(), 720.0)
     let pos = container(card).fill_all().center()
     end stack([ backdrop(true), pos ])
 ]
@@ -553,7 +608,7 @@ fun run_power() [
     if hw_single("popup", 0) == 0 [
         end
     ]
-    let c = conf_load()
+    let c = conf_live()
     let th = hw_theme(c.clone())
     let app = popup_app(c.clone())
     let id = app.open_window("layer", "hwde-power", 0, 0, overlay_opts("hwde-power"))
@@ -579,6 +634,9 @@ fun run_power() [
                 if m.text == "o" [
                     act = "p_logout"
                 ]
+                if m.text == "h" [
+                    act = "p_hib"
+                ]
                 if m.text == "r" [
                     act = "p_reboot"
                 ]
@@ -597,6 +655,10 @@ fun run_power() [
                 do_lock()
                 hw_sleep_ms(300)
                 do_suspend()
+                app.quit()
+            ]
+            if act == "p_hib" [
+                power_do("hibernate")
                 app.quit()
             ]
             if act == "p_logout" [
@@ -627,7 +689,7 @@ fun osd_ui(th: Theme, ic: Str, value: Int) -> Element [
 
 fun run_osd(a: List<Str>) [
     hw_single("osd", 1)
-    let c = conf_load()
+    let c = conf_live()
     let th = hw_theme(c.clone())
     let what = "volume"
     let arg = "+5"
