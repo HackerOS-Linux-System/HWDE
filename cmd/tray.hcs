@@ -1,0 +1,544 @@
+get <bit:gui>
+include <sys>
+include <conf>
+
+!! ============================================================================
+!! Tray (StatusNotifierItem / SNI): HWDE jest jednoczesnie watcherem
+!! (org.kde.StatusNotifierWatcher) i hostem. Aplikacje takie jak Discord, Steam,
+!! nm-applet, blueman czy menedzery schowka rejestruja sie przez D-Bus; panel
+!! pokazuje ich ikony. Lewy klik = Activate, srodkowy = SecondaryActivate,
+!! prawy = ContextMenu (menu rysuje sama aplikacja - dbusmenu nie jest rysowane
+!! przez HWDE).
+!! ============================================================================
+native {Rust} [
+use std::collections::HashMap;
+use std::io::Write;
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+
+#[derive(Clone, Default)]
+pub struct TrayItem {
+    pub key: String,
+    pub bus: String,
+    pub path: String,
+    pub id: String,
+    pub title: String,
+    pub icon: String,
+    pub attn: String,
+    pub theme: String,
+    pub status: String,
+    pub pixmap: String,
+    pub menu: String,
+    pub tip: String,
+}
+
+static TRAY: Mutex<Vec<TrayItem>> = Mutex::new(Vec::new());
+static TRAY_VER: AtomicU32 = AtomicU32::new(0);
+static TRAY_W: Mutex<Option<UnixStream>> = Mutex::new(None);
+static PIX_SEQ: AtomicU32 = AtomicU32::new(1);
+
+fn tray_send(m: &[u8]) {
+    if let Ok(mut g) = TRAY_W.lock() {
+        if let Some(w) = g.as_mut() {
+            let _ = w.write_all(m);
+        }
+    }
+}
+
+fn tray_call(dest: &str, path: &str, iface: &str, member: &str, sig: &str, body: &[u8]) -> u32 {
+    let ser = next_serial();
+    let m = build_msg(1, 0, ser, 0, dest, path, iface, member, "", sig, body);
+    tray_send(&m);
+    ser
+}
+
+fn tray_signal(member: &str, sig: &str, body: &[u8]) {
+    let m = build_msg(4, 1, next_serial(), 0, "", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher", member, "", sig, body);
+    tray_send(&m);
+}
+
+fn tray_cache_dir() -> String {
+    let base = std::env::var("XDG_CACHE_HOME").unwrap_or_else(|_| format!("{}/.cache", std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string())));
+    let d = format!("{}/hwde/tray", base);
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+struct TrayProps {
+    id: String,
+    title: String,
+    icon: String,
+    attn: String,
+    theme: String,
+    status: String,
+    menu: String,
+    tip: String,
+    pix: Option<(u32, u32, Vec<u8>)>,
+}
+
+fn parse_pixmaps(r: &mut Rd) -> Option<Option<(u32, u32, Vec<u8>)>> {
+    let n = r.u32()? as usize;
+    r.align(8);
+    let end = r.p + n;
+    let mut best: Option<(u32, u32, Vec<u8>)> = None;
+    while r.p < end {
+        r.align(8);
+        if r.p >= end {
+            break;
+        }
+        let w = r.i32()?;
+        let h = r.i32()?;
+        let len = r.u32()? as usize;
+        if r.p + len > r.b.len() {
+            return None;
+        }
+        if w > 0 && h > 0 && w <= 512 && h <= 512 && len == (w as usize) * (h as usize) * 4 {
+            let better = match &best {
+                Some((bw, _, _)) => (w as u32) > *bw,
+                None => true,
+            };
+            if better {
+                best = Some((w as u32, h as u32, r.b[r.p..r.p + len].to_vec()));
+            }
+        }
+        r.p += len;
+    }
+    Some(best)
+}
+
+fn parse_getall(body: &[u8], le: bool) -> Option<TrayProps> {
+    let mut r = Rd { b: body.to_vec(), p: 0, le };
+    let n = r.u32()? as usize;
+    r.align(8);
+    let end = r.p + n;
+    let mut p = TrayProps { id: String::new(), title: String::new(), icon: String::new(), attn: String::new(), theme: String::new(), status: "Active".to_string(), menu: String::new(), tip: String::new(), pix: None };
+    while r.p < end {
+        r.align(8);
+        if r.p >= end {
+            break;
+        }
+        let key = r.str()?;
+        let vs = r.sig()?;
+        match (key.as_str(), vs.as_str()) {
+            ("Id", "s") => p.id = r.str()?,
+            ("Title", "s") => p.title = r.str()?,
+            ("IconName", "s") => p.icon = r.str()?,
+            ("AttentionIconName", "s") => p.attn = r.str()?,
+            ("IconThemePath", "s") => p.theme = r.str()?,
+            ("Status", "s") => p.status = r.str()?,
+            ("Menu", "o") => p.menu = r.str()?,
+            ("IconPixmap", "a(iiay)") => p.pix = parse_pixmaps(&mut r)?,
+            ("ToolTip", "(sa(iiay)ss)") => {
+                r.align(8);
+                let _ic = r.str()?;
+                skip_val(&mut r, b"a(iiay)", 0)?;
+                let title = r.str()?;
+                let text = r.str()?;
+                p.tip = if text.is_empty() { title } else { format!("{} - {}", title, text) };
+            }
+            _ => {
+                skip_val(&mut r, vs.as_bytes(), 0)?;
+            }
+        }
+    }
+    Some(p)
+}
+
+fn tray_clean(s: &str) -> String {
+    s.replace('\t', " ").replace('\n', " ").replace('\r', " ")
+}
+
+fn tray_bump() {
+    TRAY_VER.fetch_add(1, Ordering::SeqCst);
+    let _ = gui_inject_message("tray".to_string(), String::new(), String::new(), String::new(), 0.0, 0, 0);
+}
+
+fn tray_request(item: &TrayItem) -> u32 {
+    let mut b = Wr { b: Vec::new() };
+    b.str("org.kde.StatusNotifierItem");
+    tray_call(&item.bus, &item.path, "org.freedesktop.DBus.Properties", "GetAll", "s", &b.b)
+}
+
+fn tray_apply(key: &str, p: TrayProps) {
+    let mut pixfile = String::new();
+    if let Some((w, h, argb)) = p.pix {
+        let mut rgba: Vec<u8> = Vec::with_capacity(argb.len());
+        for px in argb.chunks(4) {
+            rgba.push(px[1]);
+            rgba.push(px[2]);
+            rgba.push(px[3]);
+            rgba.push(px[0]);
+        }
+        let name: String = key.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let f = format!("{}/{}-{}.png", tray_cache_dir(), name, PIX_SEQ.fetch_add(1, Ordering::SeqCst));
+        if hw_png_rgba(&f, w, h, &rgba) {
+            pixfile = f;
+        }
+    }
+    if let Ok(mut g) = TRAY.lock() {
+        for it in g.iter_mut() {
+            if it.key == key {
+                if !it.pixmap.is_empty() && it.pixmap != pixfile {
+                    let _ = std::fs::remove_file(&it.pixmap);
+                }
+                it.id = tray_clean(&p.id);
+                it.title = tray_clean(&p.title);
+                it.icon = tray_clean(&p.icon);
+                it.attn = tray_clean(&p.attn);
+                it.theme = tray_clean(&p.theme);
+                it.status = tray_clean(&p.status);
+                it.menu = tray_clean(&p.menu);
+                it.tip = tray_clean(&p.tip);
+                it.pixmap = pixfile.clone();
+            }
+        }
+    }
+    tray_bump();
+}
+
+fn str_array(items: &[String]) -> Vec<u8> {
+    let mut w = Wr { b: Vec::new() };
+    w.u32(0);
+    let start = w.b.len();
+    for s in items {
+        w.str(s);
+    }
+    let n = (w.b.len() - start) as u32;
+    w.b[0..4].copy_from_slice(&n.to_le_bytes());
+    w.b
+}
+
+fn watcher_props() -> Vec<(String, String, Vec<u8>)> {
+    let items: Vec<String> = match TRAY.lock() {
+        Ok(g) => g.iter().map(|i| format!("{}{}", i.bus, i.path)).collect(),
+        Err(_) => Vec::new(),
+    };
+    let mut hostv = Wr { b: Vec::new() };
+    hostv.u32(1);
+    let mut verv = Wr { b: Vec::new() };
+    verv.u32(0);
+    vec![
+        ("RegisteredStatusNotifierItems".to_string(), "as".to_string(), str_array(&items)),
+        ("IsStatusNotifierHostRegistered".to_string(), "b".to_string(), hostv.b),
+        ("ProtocolVersion".to_string(), "i".to_string(), verv.b),
+    ]
+}
+
+// zapisuje wartosc wariantu (sygnatura + dane) tak, by dane zaczynaly sie na wlasciwym wyrownaniu
+fn put_variant(w: &mut Wr, sig: &str, val: &[u8]) {
+    w.sig(sig);
+    let al = match sig.as_bytes().first() {
+        Some(b'x') | Some(b't') | Some(b'd') | Some(b'(') | Some(b'{') => 8,
+        Some(b'y') | Some(b'g') => 1,
+        _ => 4,
+    };
+    w.align(al);
+    w.b.extend_from_slice(val);
+}
+
+fn reply_msg(to: &Msg, sig: &str, body: &[u8]) {
+    let m = build_msg(2, 1, next_serial(), to.serial, &to.sender, "", "", "", "", sig, body);
+    tray_send(&m);
+}
+
+fn error_msg(to: &Msg, name: &str) {
+    let m = build_msg(3, 1, next_serial(), to.serial, &to.sender, "", "", "", name, "", &[]);
+    tray_send(&m);
+}
+
+
+fn watcher_introspect_xml() -> String {
+    let mut x = String::new();
+    x.push_str("<node>");
+    x.push_str("<interface name=\"org.freedesktop.DBus.Introspectable\"><method name=\"Introspect\"><arg type=\"s\" direction=\"out\"/></method></interface>");
+    x.push_str("<interface name=\"org.freedesktop.DBus.Properties\"><method name=\"Get\"><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/><arg type=\"v\" direction=\"out\"/></method><method name=\"GetAll\"><arg type=\"s\" direction=\"in\"/><arg type=\"a{sv}\" direction=\"out\"/></method></interface>");
+    x.push_str("<interface name=\"org.kde.StatusNotifierWatcher\">");
+    x.push_str("<method name=\"RegisterStatusNotifierItem\"><arg type=\"s\" name=\"service\" direction=\"in\"/></method>");
+    x.push_str("<method name=\"RegisterStatusNotifierHost\"><arg type=\"s\" name=\"service\" direction=\"in\"/></method>");
+    x.push_str("<property name=\"RegisteredStatusNotifierItems\" type=\"as\" access=\"read\"/>");
+    x.push_str("<property name=\"IsStatusNotifierHostRegistered\" type=\"b\" access=\"read\"/>");
+    x.push_str("<property name=\"ProtocolVersion\" type=\"i\" access=\"read\"/>");
+    x.push_str("<signal name=\"StatusNotifierItemRegistered\"><arg type=\"s\"/></signal>");
+    x.push_str("<signal name=\"StatusNotifierItemUnregistered\"><arg type=\"s\"/></signal>");
+    x.push_str("<signal name=\"StatusNotifierHostRegistered\"/>");
+    x.push_str("</interface></node>");
+    x
+}
+
+fn tray_loop(mut rs: UnixStream) {
+    let mut pending: HashMap<u32, String> = HashMap::new();
+    loop {
+        let m = match read_msg(&mut rs) {
+            Some(m) => m,
+            None => return,
+        };
+        let noreply = m.flags & 1 != 0;
+        if m.typ == 1 {
+            if m.iface == "org.kde.StatusNotifierWatcher" {
+                if m.member == "RegisterStatusNotifierItem" {
+                    let mut r = Rd { b: m.body.clone(), p: 0, le: m.le };
+                    if let Some(svc) = r.str() {
+                        let (bus, path) = if svc.starts_with('/') { (m.sender.clone(), svc.clone()) } else { (svc.clone(), "/StatusNotifierItem".to_string()) };
+                        let key = format!("{}{}", bus, path);
+                        let mut is_new = false;
+                        let mut item = TrayItem { key: key.clone(), bus: bus.clone(), path: path.clone(), status: "Active".to_string(), ..Default::default() };
+                        if let Ok(mut g) = TRAY.lock() {
+                            if !g.iter().any(|i| i.key == key) {
+                                g.push(item.clone());
+                                is_new = true;
+                            } else if let Some(x) = g.iter().find(|i| i.key == key) {
+                                item = x.clone();
+                            }
+                        }
+                        if !noreply {
+                            reply_msg(&m, "", &[]);
+                        }
+                        if is_new {
+                            let ser = tray_request(&item);
+                            pending.insert(ser, key.clone());
+                            let mut b = Wr { b: Vec::new() };
+                            b.str(&key);
+                            tray_signal("StatusNotifierItemRegistered", "s", &b.b);
+                            tray_bump();
+                        }
+                    } else if !noreply {
+                        error_msg(&m, "org.freedesktop.DBus.Error.InvalidArgs");
+                    }
+                } else if m.member == "RegisterStatusNotifierHost" {
+                    if !noreply {
+                        reply_msg(&m, "", &[]);
+                    }
+                } else if !noreply {
+                    error_msg(&m, "org.freedesktop.DBus.Error.UnknownMethod");
+                }
+            } else if m.iface == "org.freedesktop.DBus.Properties" {
+                let props = watcher_props();
+                if m.member == "GetAll" {
+                    let mut b = Wr { b: Vec::new() };
+                    b.u32(0);
+                    b.align(8);
+                    let start = b.b.len();
+                    for (name, sig, val) in &props {
+                        b.align(8);
+                        b.str(name);
+                        put_variant(&mut b, sig, val);
+                    }
+                    let n = (b.b.len() - start) as u32;
+                    b.b[0..4].copy_from_slice(&n.to_le_bytes());
+                    if !noreply {
+                        reply_msg(&m, "a{sv}", &b.b);
+                    }
+                } else if m.member == "Get" {
+                    let mut r = Rd { b: m.body.clone(), p: 0, le: m.le };
+                    let _iface = r.str();
+                    let name = r.str().unwrap_or_default();
+                    let mut found = false;
+                    for (pn, sig, val) in &props {
+                        if *pn == name {
+                            let mut b = Wr { b: Vec::new() };
+                            put_variant(&mut b, sig, val);
+                            if !noreply {
+                                reply_msg(&m, "v", &b.b);
+                            }
+                            found = true;
+                        }
+                    }
+                    if !found && !noreply {
+                        error_msg(&m, "org.freedesktop.DBus.Error.UnknownProperty");
+                    }
+                } else if !noreply {
+                    error_msg(&m, "org.freedesktop.DBus.Error.UnknownMethod");
+                }
+            } else if m.iface == "org.freedesktop.DBus.Introspectable" && m.member == "Introspect" {
+                if !noreply {
+                    let mut b = Wr { b: Vec::new() };
+                    if m.path == "/StatusNotifierWatcher" {
+                        b.str(&watcher_introspect_xml());
+                    } else {
+                        b.str("<node/>");
+                    }
+                    reply_msg(&m, "s", &b.b);
+                }
+            } else if m.iface == "org.freedesktop.DBus.Peer" {
+                if !noreply {
+                    reply_msg(&m, "", &[]);
+                }
+            } else if m.iface != "org.freedesktop.DBus" && !noreply {
+                error_msg(&m, "org.freedesktop.DBus.Error.UnknownMethod");
+            }
+        } else if m.typ == 2 {
+            if let Some(key) = pending.remove(&m.reply_to) {
+                if let Some(p) = parse_getall(&m.body, m.le) {
+                    tray_apply(&key, p);
+                }
+            }
+        } else if m.typ == 3 {
+            pending.remove(&m.reply_to);
+        } else if m.typ == 4 {
+            if m.iface == "org.freedesktop.DBus" && m.member == "NameOwnerChanged" {
+                let mut r = Rd { b: m.body.clone(), p: 0, le: m.le };
+                let name = r.str().unwrap_or_default();
+                let _old = r.str();
+                let new_owner = r.str().unwrap_or_default();
+                if new_owner.is_empty() && !name.is_empty() {
+                    let mut gone: Vec<String> = Vec::new();
+                    if let Ok(mut g) = TRAY.lock() {
+                        let before = g.len();
+                        g.retain(|i| {
+                            let drop_it = i.bus == name;
+                            if drop_it {
+                                gone.push(i.key.clone());
+                            }
+                            !drop_it
+                        });
+                        let _ = before;
+                    }
+                    for k in &gone {
+                        let mut b = Wr { b: Vec::new() };
+                        b.str(k);
+                        tray_signal("StatusNotifierItemUnregistered", "s", &b.b);
+                    }
+                    if !gone.is_empty() {
+                        tray_bump();
+                    }
+                }
+            } else if m.iface == "org.kde.StatusNotifierItem" {
+                let mut todo: Vec<TrayItem> = Vec::new();
+                if let Ok(g) = TRAY.lock() {
+                    for i in g.iter() {
+                        if i.bus == m.sender || !i.bus.starts_with(':') {
+                            todo.push(i.clone());
+                        }
+                    }
+                }
+                for it in todo {
+                    let ser = tray_request(&it);
+                    pending.insert(ser, it.key.clone());
+                }
+            }
+        }
+    }
+}
+
+// uruchamia watcher+host: 1 = dziala, 0 = inny watcher juz jest, -1 = brak szyny D-Bus
+pub fn hw_tray_start() -> i64 {
+    let mut s = match bus_connect() {
+        Some(s) => s,
+        None => return -1,
+    };
+    if call_wait(&mut s, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "", &[]).is_none() {
+        return -1;
+    }
+    let mut b = Wr { b: Vec::new() };
+    b.str("org.kde.StatusNotifierWatcher");
+    b.u32(4);
+    let r = match call_wait(&mut s, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", "su", &b.b) {
+        Some(r) => r,
+        None => return -1,
+    };
+    let mut rd = Rd { b: r.body.clone(), p: 0, le: r.le };
+    let code = rd.u32().unwrap_or(0);
+    if code != 1 && code != 4 {
+        return 0;
+    }
+    let rules = [
+        "type='signal',interface='org.freedesktop.DBus',member='NameOwnerChanged'",
+        "type='signal',interface='org.kde.StatusNotifierItem'",
+    ];
+    for rule in rules {
+        let mut mb = Wr { b: Vec::new() };
+        mb.str(rule);
+        let _ = call_wait(&mut s, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s", &mb.b);
+    }
+    let ws = match s.try_clone() {
+        Ok(w) => w,
+        Err(_) => return -1,
+    };
+    if let Ok(mut g) = TRAY_W.lock() {
+        *g = Some(ws);
+    }
+    std::thread::spawn(move || tray_loop(s));
+    tray_signal("StatusNotifierHostRegistered", "", &[]);
+    1
+}
+
+pub fn hw_tray_version() -> i64 {
+    TRAY_VER.load(Ordering::SeqCst) as i64
+}
+
+// linie: klucz \t id \t tytul \t ikona \t ikona-uwagi \t katalog-motywu \t status \t plik-pixmap \t menu \t podpowiedz
+pub fn hw_tray_list() -> Vec<String> {
+    match TRAY.lock() {
+        Ok(g) => g
+            .iter()
+            .map(|i| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", i.key, i.id, i.title, i.icon, i.attn, i.theme, i.status, i.pixmap, i.menu, i.tip))
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+// metoda: Activate | SecondaryActivate | ContextMenu
+pub fn hw_tray_call(key: String, method: String, x: i64, y: i64) -> i64 {
+    let item = match TRAY.lock() {
+        Ok(g) => g.iter().find(|i| i.key == key).cloned(),
+        Err(_) => None,
+    };
+    let it = match item {
+        Some(i) => i,
+        None => return -1,
+    };
+    let mut b = Wr { b: Vec::new() };
+    b.u32(x as u32);
+    b.u32(y as u32);
+    tray_call(&it.bus, &it.path, "org.kde.StatusNotifierItem", &method, "ii", &b.b);
+    0
+}
+// jednorazowe wywolanie metody elementu traya z innego procesu (popup): bez odpowiedzi
+pub fn hw_tray_call_ext(bus: String, path: String, method: String, x: i64, y: i64) -> i64 {
+    let mut s = match bus_connect() {
+        Some(s) => s,
+        None => return -1,
+    };
+    if call_wait(&mut s, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "", &[]).is_none() {
+        return -1;
+    }
+    let mut b = Wr { b: Vec::new() };
+    b.u32(x as u32);
+    b.u32(y as u32);
+    let m = build_msg(1, 1, next_serial(), 0, &bus, &path, "org.kde.StatusNotifierItem", &method, "", "ii", &b.b);
+    if s.write_all(&m).is_err() {
+        return -1;
+    }
+    0
+}
+]
+
+!! ---------------------------------------------------------------- strona HackerScript
+struct TrayEntry [
+    key: Str,
+    id: Str,
+    title: Str,
+    icon: Str,
+    attn: Str,
+    theme: Str,
+    status: Str,
+    pixmap: Str,
+    tip: Str
+]
+
+fun tray_entries() -> List<TrayEntry> [
+    let out: List<TrayEntry> = []
+    let lines = hw_tray_list()
+    let i = 0
+    while i < lines.len() [
+        let p = s_split(lines[i].clone(), "\t")
+        if p.len() >= 10 [
+            if p[6] != "Passive" [
+                out.push(TrayEntry(p[0].clone(), p[1].clone(), p[2].clone(), p[3].clone(), p[4].clone(), p[5].clone(), p[6].clone(), p[7].clone(), p[9].clone()))
+            ]
+        ]
+        i = i + 1
+    ]
+    end out
+]
