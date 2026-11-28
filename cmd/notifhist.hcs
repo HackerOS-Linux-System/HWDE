@@ -1,0 +1,119 @@
+get <bit:gui>
+include <sys>
+include <conf>
+
+!! ============================================================================
+!! Historia powiadomien (plik ~/.cache/hwde/notifs.log: ms \t app \t tytul \t tresc \t ikona \t pilnosc)
+!! oraz usuwanie znacznikow markup (<b>, <i>, <a href>, &amp;...) z tresci.
+!! ============================================================================
+fun nh_dir() -> Str [
+    let x = gui_env("XDG_CACHE_HOME")
+    if x == "" [
+        end home_dir() + "/.cache/hwde"
+    ]
+    end x + "/hwde"
+]
+
+fun nh_path() -> Str [
+    end nh_dir() + "/notifs.log"
+]
+
+fun nh_seen_path() -> Str [
+    end nh_dir() + "/notifs.seen"
+]
+
+fun nh_flat(s: Str) -> Str [
+    let t = s_replace(s, "\t", " ")
+    t = s_replace(t.clone(), "\n", " ")
+    end s_replace(t.clone(), "\r", " ")
+]
+
+fun nh_add(ms: Int, app: Str, title: Str, body: Str, icon_name: Str, urg: Int, maxn: Int) [
+    let old = s_split(gui_read_file(nh_path()), "\n")
+    let keep: List<Str> = []
+    let i = 0
+    while i < old.len() [
+        if trim(old[i].clone()) != "" [
+            keep.push(old[i].clone())
+        ]
+        i = i + 1
+    ]
+    keep.push((ms as Str) + "\t" + nh_flat(app) + "\t" + nh_flat(title) + "\t" + nh_flat(body) + "\t" + nh_flat(icon_name) + "\t" + (urg as Str))
+    let lim = iclamp(maxn, 10, 500)
+    let out: List<Str> = []
+    let k = 0
+    if keep.len() > lim [
+        k = keep.len() - lim
+    ]
+    while k < keep.len() [
+        out.push(keep[k].clone())
+        k = k + 1
+    ]
+    gui_run("mkdir", ["-p", nh_dir()])
+    gui_write_file(nh_path(), join_strs(out, "\n") + "\n")
+]
+
+!! najnowsze pierwsze
+fun nh_load() -> List<Str> [
+    let lines = s_split(gui_read_file(nh_path()), "\n")
+    let out: List<Str> = []
+    let i = lines.len() - 1
+    while i >= 0 [
+        if trim(lines[i].clone()) != "" [
+            out.push(lines[i].clone())
+        ]
+        i = i - 1
+    ]
+    end out
+]
+
+fun nh_clear() [
+    gui_write_file(nh_path(), "")
+]
+
+fun nh_mark_seen(ms: Int) [
+    gui_run("mkdir", ["-p", nh_dir()])
+    gui_write_file(nh_seen_path(), ms as Str)
+]
+
+fun nh_unread() -> Int [
+    let seen = parse_i(trim(gui_read_file(nh_seen_path())))
+    let lines = s_split(gui_read_file(nh_path()), "\n")
+    let n = 0
+    let i = 0
+    while i < lines.len() [
+        let p = s_split(lines[i].clone(), "\t")
+        if p.len() >= 6 [
+            if parse_i(p[0].clone()) > seen [
+                n = n + 1
+            ]
+        ]
+        i = i + 1
+    ]
+    end n
+]
+
+!! usuwa znaczniki <...> i dekoduje podstawowe encje
+fun markup_plain(s: Str) -> Str [
+    let out = ""
+    let depth = 0
+    let i = 0
+    let n = slen(s.clone())
+    while i < n [
+        let ch = s.char_at(i)
+        if ch == "<" [
+            depth = depth + 1
+        ] elif ch == ">" and depth > 0 [
+            depth = depth - 1
+        ] elif depth == 0 [
+            out = out + ch
+        ]
+        i = i + 1
+    ]
+    out = s_replace(out.clone(), "&lt;", "<")
+    out = s_replace(out.clone(), "&gt;", ">")
+    out = s_replace(out.clone(), "&quot;", "\"")
+    out = s_replace(out.clone(), "&#39;", "'")
+    out = s_replace(out.clone(), "&apos;", "'")
+    end s_replace(out.clone(), "&amp;", "&")
+]
