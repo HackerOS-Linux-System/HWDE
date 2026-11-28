@@ -5,7 +5,7 @@ include <sysinfo>
 include <icons>
 include <tray>
 include <profiles>
-include <widgets>
+include <hwwidgets>
 include <desktops>
 include <notifhist>
 include <popups>
