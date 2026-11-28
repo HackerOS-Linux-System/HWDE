@@ -1,0 +1,56 @@
+get <bit:gui>
+include <sys>
+include <conf>
+include <sysinfo>
+
+!! ============================================================================
+!! Pulpity (wirtualne desktopy labwc). labwc nie ma IPC do przelaczania pulpitow,
+!! wiec HWDE:
+!!  * zapamietuje biezacy pulpit w $XDG_RUNTIME_DIR/hwde-desktop (skrot W-1..4 ma
+!!    lancuch "GoToDesktop ++ exec:hwde desktop mark N", a generator rc.xml dodaje
+!!    skrot W-A-F<n> dla kazdego pulpitu),
+!!  * przelacza pulpit z panelu wysylajac ten skrot przez `wtype`.
+!! Wymaga wtype; bez niego przyciski pulpitow sa tylko wskaznikiem.
+!! ============================================================================
+fun desk_path() -> Str [
+    end hw_run_dir() + "/hwde-desktop"
+]
+
+fun desk_get() -> Int [
+    let n = parse_i(trim(gui_read_file(desk_path())))
+    if n < 1 [
+        end 1
+    ]
+    end n
+]
+
+fun desk_mark(n: Int) [
+    gui_write_file(desk_path(), n as Str)
+]
+
+fun desk_count(c: Conf) -> Int [
+    end iclamp(cget_i(c.clone(), "windows.workspaces"), 1, 10)
+]
+
+fun desk_go(n: Int) [
+    desk_mark(n)
+    if hw_which("wtype") [
+        hw_status("wtype", ["-M", "logo", "-M", "alt", "-k", "F" + (n as Str), "-m", "alt", "-m", "logo"])
+    ]
+]
+
+!! konfiguracja z tapeta wlasciwa dla pulpitu (wallpaper.desk1..N), gdy ustawiona i plik istnieje
+fun desk_wall_conf(c: Conf, desk: Int) -> Conf [
+    let wc = c.clone()
+    let f = trim(cget(c.clone(), "wallpaper.desk" + (desk as Str)))
+    if f != "" [
+        let full = wall_expand(f.clone())
+        if fexists(full.clone()) [
+            cset(wc, "wallpaper.mode", "image")
+            cset(wc, "wallpaper.image", full)
+            cset(wc, "wallpaper.image_dark", "")
+            cset(wc, "wallpaper.image_light", "")
+        ]
+    ]
+    end wc
+]
