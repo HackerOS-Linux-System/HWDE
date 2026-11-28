@@ -51,11 +51,11 @@ hl run data/scripts/remove.hl    # usuwanie (HWDE_PURGE=1 usuwa też ~/.config/h
 ```
 
 Wybierz sesję **HWDE** w menedżerze logowania albo z TTY uruchom `hwde-session`.
-Test bez wylogowania (okno w bieżącej sesji Wayland): `scripts/nested.sh`.
+Test bez wylogowania: uruchom `labwc` w oknie bieżącej sesji Wayland (zagnieżdżony kompozytor) i wewnątrz niego `hwde autostart`.
 
-Biblioteka `gui` leży w `vendor/gui` — to oryginalne `gui` z jedną małą poprawką (`patches/gui-key-events.patch`):
-klawisze Esc i strzałki ↑/↓ są przekazywane aplikacji także wtedy, gdy fokus ma pole tekstowe (potrzebne w launcherze).
-`Bit.hk` wskazuje ją jako zależność `path`.
+Biblioteka `gui` jest zwykłą zależnością bit (`gui => newest` w `Bit.hk`, importowana przez `get <bit:gui>`); jest to oryginalne `gui` —
+klawisze Esc i strzałki ↑/↓ są w nim przekazywane aplikacji także wtedy, gdy fokus ma pole tekstowe (potrzebne w launcherze).
+Budowanie bez `bit` i rozwiązywanie problemów (np. `E0583`, `E0659`, `E0425`): [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Konfiguracja w skrócie
 
@@ -74,7 +74,7 @@ okienka Wi-Fi / Bluetooth / dźwięk (z głośnością per aplikacja), historia 
 (multimedia, pogoda, CPU/RAM/temperatura), drugi panel i dok, profile i motywy jako jeden plik, nowe strony Ustawień
 (sieć, dźwięk, drukarki, użytkownicy, aplikacje domyślne, motywy, profile, dostępność, zasilanie), edytor skrótów z wykrywaniem konfliktów,
 blokada z opóźnieniem i czytnikiem linii papilarnych, obsługa klapy/hibernacji/profili energii/baterii, błędy konfiguracji z numerem linii,
-`hwde selftest`. Szczegóły: [CHANGELOG.md](CHANGELOG.md), [docs/TESTING.md](docs/TESTING.md).
+`hwde selftest`. Szczegóły: [CHANGELOG.md](CHANGELOG.md), [docs/TESTING.md](docs/TESTING.md), [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Co przetestowano
 
