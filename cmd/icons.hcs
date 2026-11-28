@@ -1,0 +1,317 @@
+get <bit:gui>
+include <sys>
+include <conf>
+
+!! ============================================================================
+!! Ikony aplikacji z motywu ikon (freedesktop Icon Theme Spec, uproszczony).
+!! * indeks plikow png/svg motywu (+ dziedziczone motywy, Adwaita, hicolor, pixmaps)
+!!   budowany raz na proces (zwykle kilkadziesiat ms),
+!! * PNG idzie wprost do widgetu image(); SVG jest rasteryzowany przez `rsvg-convert`
+!!   (pakiet librsvg2-bin) do ~/.cache/hwde/icons i zapamietany - bez rsvg-convert
+!!   ikony SVG sa pomijane, a launcher pokazuje awatar z inicjalem jak dotad.
+!! ============================================================================
+native {Rust} [
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+// nazwa -> (kolejnosc motywu, rozmiar, sciezka, czy svg)
+static ICON_IDX: Mutex<Option<HashMap<String, Vec<(usize, i32, String, bool)>>>> = Mutex::new(None);
+
+fn ic_home() -> String {
+    std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string())
+}
+
+fn ic_cache() -> String {
+    let base = std::env::var("XDG_CACHE_HOME").unwrap_or_else(|_| format!("{}/.cache", ic_home()));
+    let d = format!("{}/hwde/icons", base);
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+fn ic_bases() -> Vec<String> {
+    let mut v: Vec<String> = vec![format!("{}/.local/share/icons", ic_home()), format!("{}/.icons", ic_home())];
+    let xdg = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".to_string());
+    for d in xdg.split(':') {
+        if !d.is_empty() {
+            v.push(format!("{}/icons", d));
+        }
+    }
+    v.push("/usr/share/icons".to_string());
+    v.dedup();
+    v
+}
+
+fn ic_gtk_theme() -> String {
+    let cfg = std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| format!("{}/.config", ic_home()));
+    for f in ["gtk-3.0/settings.ini", "gtk-4.0/settings.ini"] {
+        if let Ok(t) = std::fs::read_to_string(format!("{}/{}", cfg, f)) {
+            for line in t.lines() {
+                if let Some(v) = line.trim().strip_prefix("gtk-icon-theme-name") {
+                    let v = v.trim_start_matches(|c: char| c == ' ' || c == '=').trim();
+                    if !v.is_empty() {
+                        return v.to_string();
+                    }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn ic_inherits(theme: &str) -> Vec<String> {
+    for b in ic_bases() {
+        if let Ok(t) = std::fs::read_to_string(format!("{}/{}/index.theme", b, theme)) {
+            for line in t.lines() {
+                if let Some(v) = line.trim().strip_prefix("Inherits=") {
+                    return v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+                }
+            }
+        }
+    }
+    Vec::new()
+}
+
+fn ic_themes(pref: &str) -> Vec<String> {
+    let mut order: Vec<String> = Vec::new();
+    let mut queue: Vec<String> = Vec::new();
+    if !pref.is_empty() {
+        queue.push(pref.to_string());
+    }
+    let g = ic_gtk_theme();
+    if !g.is_empty() {
+        queue.push(g);
+    }
+    queue.push("Adwaita".to_string());
+    queue.push("hicolor".to_string());
+    let mut guard = 0;
+    while !queue.is_empty() && guard < 40 {
+        guard += 1;
+        let t = queue.remove(0);
+        if order.contains(&t) {
+            continue;
+        }
+        order.push(t.clone());
+        let inh = ic_inherits(&t);
+        for (i, x) in inh.into_iter().enumerate() {
+            queue.insert(i, x);
+        }
+    }
+    order
+}
+
+fn ic_dir_size(comp: &str) -> Option<i32> {
+    if comp == "scalable" {
+        return Some(256);
+    }
+    if let Some(i) = comp.find('x') {
+        if let Ok(n) = comp[..i].parse::<i32>() {
+            return Some(n);
+        }
+    }
+    if let Ok(n) = comp.parse::<i32>() {
+        if n >= 8 {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn ic_walk(dir: &str, depth: usize, size: i32, order: usize, map: &mut HashMap<String, Vec<(usize, i32, String, bool)>>) {
+    let rd = match std::fs::read_dir(dir) {
+        Ok(r) => r,
+        Err(_) => return,
+    };
+    for ent in rd.flatten() {
+        let name = ent.file_name().to_string_lossy().to_string();
+        let ft = match ent.file_type() {
+            Ok(f) => f,
+            Err(_) => continue,
+        };
+        let path = format!("{}/{}", dir, name);
+        if ft.is_dir() || ft.is_symlink() && std::path::Path::new(&path).is_dir() {
+            if depth >= 4 || name == "cursors" || name == "symbolic" || name == "legacy" {
+                continue;
+            }
+            let sz = ic_dir_size(&name).unwrap_or(size);
+            if sz > 0 && sz < 22 {
+                continue;
+            }
+            ic_walk(&path, depth + 1, sz, order, map);
+        } else {
+            let (stem, svg) = if let Some(s) = name.strip_suffix(".png") {
+                (s.to_string(), false)
+            } else if let Some(s) = name.strip_suffix(".svg") {
+                (s.to_string(), true)
+            } else {
+                continue;
+            };
+            if stem.ends_with("-symbolic") {
+                continue;
+            }
+            map.entry(stem).or_default().push((order, if size > 0 { size } else { 48 }, path, svg));
+        }
+    }
+}
+
+fn ic_build(pref: &str) -> HashMap<String, Vec<(usize, i32, String, bool)>> {
+    let mut map: HashMap<String, Vec<(usize, i32, String, bool)>> = HashMap::new();
+    let themes = ic_themes(pref);
+    let bases = ic_bases();
+    for (i, t) in themes.iter().enumerate() {
+        for b in &bases {
+            let d = format!("{}/{}", b, t);
+            if std::path::Path::new(&d).is_dir() {
+                ic_walk(&d, 0, 0, i, &mut map);
+            }
+        }
+    }
+    ic_walk("/usr/share/pixmaps", 1, 48, themes.len() + 1, &mut map);
+    map
+}
+
+fn ic_raster(svg: &str, size: i32) -> String {
+    let stem = std::path::Path::new(svg).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let out = format!("{}/{}-{}.png", ic_cache(), stem, size);
+    if std::path::Path::new(&out).is_file() {
+        return out;
+    }
+    if !hw_which("rsvg-convert".to_string()) {
+        return String::new();
+    }
+    let ok = std::process::Command::new("rsvg-convert")
+        .args(["-w", &size.to_string(), "-h", &size.to_string(), "-o", &out, svg])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if ok { out } else { String::new() }
+}
+
+fn ic_strip_ext(n: &str) -> String {
+    for e in [".png", ".svg", ".xpm", ".jpg", ".webp"] {
+        if let Some(s) = n.strip_suffix(e) {
+            return s.to_string();
+        }
+    }
+    n.to_string()
+}
+
+// buduje indeks (jesli jeszcze nie ma); zwraca liczbe nazw
+pub fn hw_icon_prepare(theme: String) -> i64 {
+    if let Ok(mut g) = ICON_IDX.lock() {
+        if g.is_none() {
+            *g = Some(ic_build(&theme));
+        }
+        return g.as_ref().map(|m| m.len() as i64).unwrap_or(0);
+    }
+    0
+}
+
+// zwraca sciezke do pliku obrazu (png/jpg/webp) dla nazwy ikony albo sciezki; "" = brak
+pub fn hw_icon_find(name: String, size: i64, theme: String, extra: String) -> String {
+    if name.is_empty() {
+        return String::new();
+    }
+    let size = std::cmp::max(8, size) as i32;
+    if name.starts_with('/') {
+        if !std::path::Path::new(&name).is_file() {
+            return String::new();
+        }
+        let lower = name.to_lowercase();
+        if lower.ends_with(".svg") {
+            return ic_raster(&name, size);
+        }
+        if lower.ends_with(".xpm") {
+            return String::new();
+        }
+        return name;
+    }
+    let base = ic_strip_ext(&name);
+    if !extra.is_empty() {
+        for ext in ["png", "svg"] {
+            let p = format!("{}/{}.{}", extra, base, ext);
+            if std::path::Path::new(&p).is_file() {
+                if ext == "svg" {
+                    let r = ic_raster(&p, size);
+                    if !r.is_empty() {
+                        return r;
+                    }
+                } else {
+                    return p;
+                }
+            }
+        }
+    }
+    hw_icon_prepare(theme);
+    let list: Vec<(usize, i32, String, bool)> = match ICON_IDX.lock() {
+        Ok(g) => match g.as_ref().and_then(|m| m.get(&base)) {
+            Some(v) => v.clone(),
+            None => Vec::new(),
+        },
+        Err(_) => Vec::new(),
+    };
+    if list.is_empty() {
+        return String::new();
+    }
+    // najpierw PNG z najlepszego motywu, rozmiar najblizszy w gore, inaczej najwiekszy
+    let mut best: Option<(usize, i32, String)> = None;
+    for (ord, sz, path, svg) in &list {
+        if *svg {
+            continue;
+        }
+        let score_ok = |cand: &(usize, i32, String)| -> bool {
+            if *ord != cand.0 {
+                return *ord < cand.0;
+            }
+            let cur_ge = cand.1 >= size;
+            let new_ge = *sz >= size;
+            if new_ge && !cur_ge {
+                return true;
+            }
+            if new_ge && cur_ge {
+                return *sz < cand.1;
+            }
+            if !new_ge && !cur_ge {
+                return *sz > cand.1;
+            }
+            false
+        };
+        let take = match &best {
+            None => true,
+            Some(c) => score_ok(c),
+        };
+        if take {
+            best = Some((*ord, *sz, path.clone()));
+        }
+    }
+    if let Some((_, _, p)) = best {
+        return p;
+    }
+    for (_, _, path, svg) in &list {
+        if *svg {
+            let r = ic_raster(path, size);
+            if !r.is_empty() {
+                return r;
+            }
+        }
+    }
+    String::new()
+}
+]
+
+!! ---------------------------------------------------------------- strona HackerScript
+fun icon_theme_pref(c: Conf) -> Str [
+    end cget(c.clone(), "appearance.icon_theme")
+]
+
+!! sciezka do obrazu ikony aplikacji (lub "" gdy brak)
+fun app_icon_path(c: Conf, name: Str, size: Int) -> Str [
+    end hw_icon_find(name, size, icon_theme_pref(c.clone()), "")
+]
+
+!! obraz ikony o rozmiarze size x size
+fun icon_image(path: Str, size: Float) -> Element [
+    end image(path).size_px(size, size).fit_contain()
+]
