@@ -1,0 +1,413 @@
+get <bit:gui>
+include <sys>
+include <conf>
+include <sysinfo>
+include <icons>
+include <tray>
+include <profiles>
+include <widgets>
+include <desktops>
+include <notifhist>
+include <popups>
+include <netpop>
+
+!! ============================================================================
+!! Dodatkowe okienka (hwde popup <rodzaj>):
+!!   tray           - menu ikon zasobnika (Otworz / Menu / Dodatkowe)
+!!   notifications  - centrum powiadomien z historia (grupy wg aplikacji)
+!!   clipboard      - historia schowka (cliphist + wl-clipboard)
+!!   overview       - przeglad okien i pulpitow
+!!   wifi | bluetooth | audio - patrz netpop.hcs
+!! ============================================================================
+fun ago_label(c: Conf, ms: Int) -> Str [
+    let d = (hw_epoch_ms() - ms) / 1000
+    if d < 60 [
+        end tr(c.clone(), "teraz", "now")
+    ]
+    if d < 3600 [
+        end ((d / 60) as Str) + " min"
+    ]
+    if d < 86400 [
+        end ((d / 3600) as Str) + " h"
+    ]
+    end ((d / 86400) as Str) + " d"
+]
+
+!! ---------------------------------------------------------------- tray
+fun tray_popup_ui(c: Conf, th: Theme, lines: List<Str>) -> Element [
+    let kids: List<Element> = [ text(tr(c.clone(), "Zasobnik systemowy", "System tray")).bold().size(16.0) ]
+    let i = 0
+    while i < lines.len() [
+        let p = s_split(lines[i].clone(), "\t")
+        if p.len() >= 10 and p[6] != "Passive" [
+            let label = p[2].clone()
+            if label == "" [
+                label = p[1].clone()
+            ]
+            let name = p[3].clone()
+            let f = hw_icon_find(name.clone(), 22, icon_theme_pref(c.clone()), p[5].clone())
+            if f == "" [
+                f = p[7].clone()
+            ]
+            let lead = text(initial_of(label.clone())).bold()
+            if f != "" [
+                lead = icon_image(f, 20.0)
+            ]
+            let acts = row([
+                button(tr(c.clone(), "Otwórz", "Open")).on_press("t_a:" + (i as Str)).class("ghost"),
+                button(tr(c.clone(), "Menu", "Menu")).on_press("t_m:" + (i as Str)),
+                button("").with_icon("chevron-right").on_press("t_s:" + (i as Str)).class("ghost icon")
+            ]).spacing(4.0)
+            kids.push(row([ container(lead).center().size_px(26.0, 26.0), text(short_title(label.clone(), 26)).fill_width(), acts ]).spacing(10.0).align_y(1).fill_width().padding_xy(6.0, 2.0))
+        ]
+        i = i + 1
+    ]
+    if kids.len() == 1 [
+        kids.push(text(tr(c.clone(), "Brak ikon - żadna aplikacja nie zarejestrowała się w zasobniku", "No tray icons yet")).color(th.p.muted).padding(10.0))
+    ]
+    end column(kids).spacing(6.0).fill_width()
+]
+
+fun run_tray_popup(c: Conf, th: Theme) [
+    let app = popup_app(c.clone())
+    let wid = app.open_window("layer", "hwde-popup2", 0, 0, overlay_opts("hwde-popup"))
+    if wid < 0 [
+        log("wymaga kompozytora z wlr-layer-shell")
+        end
+    ]
+    let raw = s_split(gui_read_file(hw_run_dir() + "/hwde-tray.list"), "\n")
+    let lines: List<Str> = []
+    let i = 0
+    while i < raw.len() [
+        if trim(raw[i].clone()) != "" [
+            lines.push(raw[i].clone())
+        ]
+        i = i + 1
+    ]
+    while app.running() [
+        let ui = solid_card(tray_popup_ui(c.clone(), th.clone(), lines.clone()), th.clone(), 380.0)
+        let top = stack([ backdrop(false), place_top_right(ui, c.clone()) ])
+        for m in app.frame1(top) [
+            if m.id == "bg" or (m.id == "key" and m.text == "Escape") [
+                app.quit()
+            ]
+            if s_starts(m.id.clone(), "t_") [
+                let kind = s_sub(m.id.clone(), 2, 3)
+                let idx = parse_i(s_sub(m.id.clone(), 4, slen(m.id.clone())))
+                if idx >= 0 and idx < lines.len() [
+                    let p = s_split(lines[idx].clone(), "\t")
+                    let key = p[0].clone()
+                    let sl = s_find(key.clone(), "/")
+                    if sl > 0 [
+                        let meth = "Activate"
+                        if kind == "m" [
+                            meth = "ContextMenu"
+                        ]
+                        if kind == "s" [
+                            meth = "SecondaryActivate"
+                        ]
+                        hw_tray_call_ext(s_sub(key.clone(), 0, sl), s_sub(key.clone(), sl, slen(key.clone())), meth, 0, 0)
+                        app.quit()
+                    ]
+                ]
+            ]
+        ]
+    ]
+]
+
+!! ---------------------------------------------------------------- centrum powiadomien
+fun notif_center_ui(c: Conf, th: Theme, hist: List<Str>, dnd: Bool) -> Element [
+    let dnd_label = tr(c.clone(), "Nie przeszkadzać", "Do not disturb")
+    let head = row([ text(tr(c.clone(), "Powiadomienia", "Notifications")).bold().size(16.0).fill_width(), text(dnd_label).size(12.0).color(th.p.subtext), toggler("", dnd).on_toggle("dnd"), button(tr(c.clone(), "Wyczyść", "Clear")).on_press("clear").class("ghost") ]).spacing(8.0).align_y(1).fill_width()
+    let kids: List<Element> = []
+    let apps: List<Str> = []
+    let i = 0
+    while i < hist.len() [
+        let p = s_split(hist[i].clone(), "\t")
+        if p.len() >= 6 and not list_has(apps.clone(), p[1].clone()) [
+            apps.push(p[1].clone())
+        ]
+        i = i + 1
+    ]
+    let a = 0
+    while a < apps.len() [
+        let count = 0
+        let items: List<Element> = []
+        let k = 0
+        while k < hist.len() [
+            let p = s_split(hist[k].clone(), "\t")
+            if p.len() >= 6 and p[1] == apps[a] [
+                count = count + 1
+                if count <= 6 [
+                    let f = hw_icon_find(p[4].clone(), 28, icon_theme_pref(c.clone()), "")
+                    let lead = icon("bell").size(16.0).color(th.p.subtext)
+                    if f != "" [
+                        lead = icon_image(f, 24.0)
+                    ]
+                    let ttl = text(short_title(p[2].clone(), 34)).bold().size(13.0).fill_width()
+                    if p[5] == "2" [
+                        ttl = ttl.color(th.p.danger)
+                    ]
+                    let col: List<Element> = [ row([ ttl, text(ago_label(c.clone(), parse_i(p[0].clone()))).size(11.0).color(th.p.muted) ]).fill_width() ]
+                    if p[3] != "" [
+                        col.push(text(short_title(p[3].clone(), 120)).size(12.0).color(th.p.subtext).fill_width())
+                    ]
+                    items.push(row([ container(lead).center().size_px(28.0, 28.0), column(col).spacing(2.0).fill_width() ]).spacing(10.0).align_y(0).fill_width().padding_xy(4.0, 4.0))
+                ]
+            ]
+            k = k + 1
+        ]
+        let title = apps[a].clone()
+        if count > 6 [
+            title = title + "  (" + (count as Str) + ")"
+        ]
+        kids.push(text(title).size(12.0).bold().color(th.p.primary).padding_4(8.0, 0.0, 2.0, 0.0))
+        let g = container(column(items).spacing(2.0).fill_width())
+        kids.push(g.padding(8.0).radius(th.radius).background(with_alpha(th.p.text, 10)).fill_width())
+        a = a + 1
+    ]
+    if hist.len() == 0 [
+        kids.push(text(tr(c.clone(), "Brak powiadomień", "No notifications")).color(th.p.muted).padding(16.0))
+    ]
+    end column([ head, container(scrollable(column(kids).spacing(6.0).fill_width())).height(fixed(480.0)).fill_width() ]).spacing(10.0).fill_width()
+]
+
+fun run_notifs_popup(c: Conf, th: Theme) [
+    let app = popup_app(c.clone())
+    let wid = app.open_window("layer", "hwde-popup2", 0, 0, overlay_opts("hwde-popup"))
+    if wid < 0 [
+        log("wymaga kompozytora z wlr-layer-shell")
+        end
+    ]
+    nh_mark_seen(hw_epoch_ms())
+    let hist = nh_load()
+    let dnd = cget_b(c.clone(), "notify.dnd")
+    while app.running() [
+        let ui = solid_card(notif_center_ui(c.clone(), th.clone(), hist.clone(), dnd), th.clone(), 400.0)
+        let top = stack([ backdrop(false), place_top_right(ui, c.clone()) ])
+        for m in app.frame1(top) [
+            if m.id == "bg" or (m.id == "key" and m.text == "Escape") [
+                app.quit()
+            ]
+            if m.id == "clear" [
+                nh_clear()
+                hist = nh_load()
+            ]
+            if m.id == "dnd" [
+                dnd = m.flag
+                let cc = conf_load()
+                cset_b(cc, "notify.dnd", dnd)
+                conf_save(cc.clone())
+            ]
+        ]
+    ]
+]
+
+!! ---------------------------------------------------------------- schowek
+struct ClipRow [
+    id: Str,
+    text: Str
+]
+
+fun clip_load() -> List<ClipRow> [
+    let out: List<ClipRow> = []
+    let lines = s_split(gui_run("cliphist", ["list"]), "\n")
+    let i = 0
+    while i < lines.len() and out.len() < 60 [
+        let ln = lines[i].clone()
+        let tab = s_find(ln.clone(), "\t")
+        if tab > 0 [
+            out.push(ClipRow(s_sub(ln.clone(), 0, tab), s_sub(ln.clone(), tab + 1, slen(ln.clone()))))
+        ]
+        i = i + 1
+    ]
+    end out
+]
+
+fun clip_ui(c: Conf, th: Theme, rows: List<ClipRow>, query: Str) -> Element [
+    let head = row([ text(tr(c.clone(), "Schowek", "Clipboard")).bold().size(16.0).fill_width(), button(tr(c.clone(), "Wyczyść", "Clear")).on_press("wipe").class("ghost") ]).spacing(8.0).align_y(1).fill_width()
+    let kids: List<Element> = []
+    let q = gui_lower(query.clone())
+    let i = 0
+    let shown = 0
+    while i < rows.len() [
+        let r = rows[i].clone()
+        if q == "" or s_find(gui_lower(r.text.clone()), q.clone()) >= 0 [
+            let label = short_title(r.text.clone(), 54)
+            if s_starts(r.text.clone(), "[[ binary") [
+                label = tr(c.clone(), "[obraz / dane binarne]", "[image / binary data]")
+            ]
+            let b = button_with(text(label).size(13.0)).on_press("c:" + r.id).class("ghost").fill_width().padding_xy(10.0, 8.0)
+            b.st.ax = 0
+            kids.push(b)
+            shown = shown + 1
+        ]
+        i = i + 1
+    ]
+    if shown == 0 [
+        kids.push(text(tr(c.clone(), "Brak wpisów", "No entries")).color(th.p.muted).padding(12.0))
+    ]
+    end column([ head, text_input(tr(c.clone(), "Szukaj…", "Search…"), query).id("cq").on_input("cq").fill_width(), container(scrollable(column(kids).spacing(2.0).fill_width())).height(fixed(420.0)).fill_width() ]).spacing(10.0).fill_width()
+]
+
+fun run_clip_popup(c: Conf, th: Theme) [
+    let app = popup_app(c.clone())
+    let wid = app.open_window("layer", "hwde-popup2", 0, 0, overlay_opts("hwde-popup"))
+    if wid < 0 [
+        log("wymaga kompozytora z wlr-layer-shell")
+        end
+    ]
+    if not hw_which("cliphist") or not hw_which("wl-copy") [
+        let msg = tr(c.clone(), "Historia schowka wymaga pakietów: cliphist i wl-clipboard", "Clipboard history needs: cliphist and wl-clipboard")
+        hw_notify_send("HWDE", tr(c.clone(), "Schowek", "Clipboard"), msg, 1, 6000)
+        end
+    ]
+    let rows = clip_load()
+    let query = ""
+    while app.running() [
+        let ui = solid_card(clip_ui(c.clone(), th.clone(), rows.clone(), query.clone()), th.clone(), 460.0)
+        let top = stack([ backdrop(false), place_top_center(ui, c.clone()) ])
+        for m in app.frame1(top) [
+            if m.id == "bg" or (m.id == "key" and m.text == "Escape") [
+                app.quit()
+            ]
+            if m.id == "cq" [
+                query = m.text.clone()
+            ]
+            if m.id == "wipe" [
+                hw_status("cliphist", ["wipe"])
+                rows = clip_load()
+            ]
+            if s_starts(m.id.clone(), "c:") [
+                let cid = s_sub(m.id.clone(), 2, slen(m.id.clone()))
+                sh("cliphist decode " + cid + " | wl-copy")
+                app.quit()
+            ]
+        ]
+    ]
+]
+
+!! ---------------------------------------------------------------- przeglad okien i pulpitow
+fun overview_ui(c: Conf, th: Theme, tasks: List<TopLevel>, desk: Int) -> Element [
+    let ndesk = desk_count(c.clone())
+    let drow: List<Element> = []
+    let d = 1
+    while d <= ndesk [
+        let b = button(tr(c.clone(), "Pulpit ", "Desktop ") + (d as Str)).on_press("d:" + (d as Str)).padding_xy(16.0, 8.0)
+        if d == desk [
+            b.class = "primary"
+        ] else [
+            b.class = "ghost"
+        ]
+        drow.push(b)
+        d = d + 1
+    ]
+    let cards: List<Element> = []
+    let i = 0
+    while i < tasks.len() [
+        let t = tasks[i].clone()
+        let label = t.title.clone()
+        if label == "" [
+            label = t.app_id.clone()
+        ]
+        let f = hw_icon_find(t.app_id.clone(), 48, icon_theme_pref(c.clone()), "")
+        let lead = avatar(initial_of(label.clone()), 48.0, th.clone())
+        if f != "" [
+            lead = icon_image(f, 48.0)
+        ]
+        let inner = column([ lead, text(short_title(label.clone(), 26)).size(13.0).bold(), text(short_title(t.app_id.clone(), 24)).size(11.0).color(th.p.subtext) ]).spacing(6.0).align_x(1)
+        let card = button_with(container(inner).padding(14.0).width(fixed(190.0))).on_press("w:" + (t.handle as Str)).class("ghost")
+        let close = button("").with_icon("x").on_press("x:" + (t.handle as Str)).class("ghost icon")
+        cards.push(column([ card, close ]).spacing(0.0).align_x(1))
+        i = i + 1
+    ]
+    if cards.len() == 0 [
+        cards.push(text(tr(c.clone(), "Brak otwartych okien", "No open windows")).color(th.p.muted).size(16.0))
+    ]
+    let grows: List<Element> = []
+    let gi = 0
+    while gi < cards.len() [
+        let chunk: List<Element> = []
+        let gk = gi
+        while gk < cards.len() and gk < gi + 4 [
+            chunk.push(cards[gk].clone())
+            gk = gk + 1
+        ]
+        grows.push(row(chunk).spacing(14.0))
+        gi = gi + 4
+    ]
+    let grid = column(grows).spacing(14.0)
+    let body = column([ row(drow).spacing(8.0), vspace(10.0), container(scrollable(grid)).height(fixed(480.0)) ]).spacing(8.0).align_x(1)
+    let card2 = container(body)
+    card2.class = "glass"
+    end container(card2.padding(22.0).width(fixed(900.0))).center()
+]
+
+fun run_overview_popup(c: Conf, th: Theme) [
+    let app = popup_app(c.clone())
+    let wid = app.open_window("layer", "hwde-popup2", 0, 0, overlay_opts("hwde-popup"))
+    if wid < 0 [
+        log("wymaga kompozytora z wlr-layer-shell")
+        end
+    ]
+    let tasks: List<TopLevel> = []
+    let desk = desk_get()
+    app.set_tick(500)
+    while app.running() [
+        let ui = stack([ backdrop(true), overview_ui(c.clone(), th.clone(), tasks.clone(), desk) ])
+        for m in app.frame1(ui) [
+            if m.id == "bg" or (m.id == "key" and m.text == "Escape") [
+                app.quit()
+            ]
+            tasks = taskbar_update(tasks.clone(), m)
+            if s_starts(m.id.clone(), "w:") [
+                toplevel_action(parse_i(s_sub(m.id.clone(), 2, slen(m.id.clone()))), "activate")
+                app.quit()
+            ]
+            if s_starts(m.id.clone(), "x:") [
+                toplevel_action(parse_i(s_sub(m.id.clone(), 2, slen(m.id.clone()))), "close")
+            ]
+            if s_starts(m.id.clone(), "d:") [
+                desk = parse_i(s_sub(m.id.clone(), 2, slen(m.id.clone())))
+                app.quit()
+                desk_go(desk)
+            ]
+        ]
+    ]
+]
+
+!! ---------------------------------------------------------------- dispatcher (wolany z run_popup)
+fun run_popup_ext(kind: Str) -> Bool [
+    let known = ["tray", "notifications", "clipboard", "overview", "wifi", "bluetooth", "audio"]
+    if not list_has(known, kind.clone()) [
+        end false
+    ]
+    if hw_single("popup", 0) == 0 [
+        end true
+    ]
+    let c = conf_live()
+    let th = hw_theme(c.clone())
+    if kind == "tray" [
+        run_tray_popup(c.clone(), th.clone())
+    ]
+    if kind == "notifications" [
+        run_notifs_popup(c.clone(), th.clone())
+    ]
+    if kind == "clipboard" [
+        run_clip_popup(c.clone(), th.clone())
+    ]
+    if kind == "overview" [
+        run_overview_popup(c.clone(), th.clone())
+    ]
+    if kind == "wifi" [
+        run_wifi_popup(c.clone(), th.clone())
+    ]
+    if kind == "bluetooth" [
+        run_bt_popup(c.clone(), th.clone())
+    ]
+    if kind == "audio" [
+        run_audio_popup(c.clone(), th.clone())
+    ]
+    hw_single_done("popup")
+    end true
+]
