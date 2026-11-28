@@ -2,7 +2,7 @@ get <bit:gui>
 include <sys>
 include <conf>
 include <sysinfo>
-include <shell>
+include <hwshell>
 
 !! ============================================================================
 !! Okienka pomocnicze (osobne, krotkie procesy z jednym oknem layer-shell):
