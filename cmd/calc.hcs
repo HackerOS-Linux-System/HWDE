@@ -1,0 +1,205 @@
+get <bit:gui>
+
+!! ============================================================================
+!! Kalkulator launchera: wpisz =2+2*3 (albo =sqrt(16)/3, =2^10, =15% 4 ...).
+!! Obslugiwane: + - * / % (reszta) ^ i ** (potega), nawiasy, minus jednoargumentowy,
+!! przecinek jako separator dziesietny, stale pi i e, funkcje sqrt abs sin cos tan
+!! ln log (dziesietny) exp floor ceil round. Wynik "" = blad skladni.
+!! ============================================================================
+native {Rust} [
+struct CalcP {
+    s: Vec<char>,
+    p: usize,
+}
+
+impl CalcP {
+    fn ws(&mut self) {
+        while self.p < self.s.len() && self.s[self.p].is_whitespace() {
+            self.p += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<char> {
+        self.ws();
+        self.s.get(self.p).copied()
+    }
+
+    fn expr(&mut self) -> Option<f64> {
+        let mut v = self.term()?;
+        loop {
+            match self.peek() {
+                Some('+') => {
+                    self.p += 1;
+                    v += self.term()?;
+                }
+                Some('-') => {
+                    self.p += 1;
+                    v -= self.term()?;
+                }
+                _ => return Some(v),
+            }
+        }
+    }
+
+    fn term(&mut self) -> Option<f64> {
+        let mut v = self.unary()?;
+        loop {
+            match self.peek() {
+                Some('*') => {
+                    if self.s.get(self.p + 1) == Some(&'*') {
+                        return Some(v);
+                    }
+                    self.p += 1;
+                    v *= self.unary()?;
+                }
+                Some('/') => {
+                    self.p += 1;
+                    let d = self.unary()?;
+                    if d == 0.0 {
+                        return None;
+                    }
+                    v /= d;
+                }
+                Some('%') => {
+                    self.p += 1;
+                    let d = self.unary()?;
+                    if d == 0.0 {
+                        return None;
+                    }
+                    v %= d;
+                }
+                _ => return Some(v),
+            }
+        }
+    }
+
+    fn unary(&mut self) -> Option<f64> {
+        match self.peek() {
+            Some('-') => {
+                self.p += 1;
+                Some(-self.unary()?)
+            }
+            Some('+') => {
+                self.p += 1;
+                self.unary()
+            }
+            _ => self.power(),
+        }
+    }
+
+    fn power(&mut self) -> Option<f64> {
+        let base = self.atom()?;
+        match self.peek() {
+            Some('^') => {
+                self.p += 1;
+                let e = self.unary()?;
+                Some(base.powf(e))
+            }
+            Some('*') if self.s.get(self.p + 1) == Some(&'*') => {
+                self.p += 2;
+                let e = self.unary()?;
+                Some(base.powf(e))
+            }
+            _ => Some(base),
+        }
+    }
+
+    fn atom(&mut self) -> Option<f64> {
+        let c = self.peek()?;
+        if c == '(' {
+            self.p += 1;
+            let v = self.expr()?;
+            if self.peek() != Some(')') {
+                return None;
+            }
+            self.p += 1;
+            return Some(v);
+        }
+        if c.is_ascii_digit() || c == '.' {
+            let st = self.p;
+            while self.p < self.s.len() && (self.s[self.p].is_ascii_digit() || self.s[self.p] == '.') {
+                self.p += 1;
+            }
+            let t: String = self.s[st..self.p].iter().collect();
+            return t.parse::<f64>().ok();
+        }
+        if c.is_ascii_alphabetic() {
+            let st = self.p;
+            while self.p < self.s.len() && self.s[self.p].is_ascii_alphabetic() {
+                self.p += 1;
+            }
+            let name: String = self.s[st..self.p].iter().collect::<String>().to_lowercase();
+            if name == "pi" {
+                return Some(std::f64::consts::PI);
+            }
+            if name == "e" {
+                return Some(std::f64::consts::E);
+            }
+            if self.peek() != Some('(') {
+                return None;
+            }
+            self.p += 1;
+            let a = self.expr()?;
+            if self.peek() != Some(')') {
+                return None;
+            }
+            self.p += 1;
+            let r = match name.as_str() {
+                "sqrt" => {
+                    if a < 0.0 {
+                        return None;
+                    }
+                    a.sqrt()
+                }
+                "abs" => a.abs(),
+                "sin" => a.sin(),
+                "cos" => a.cos(),
+                "tan" => a.tan(),
+                "ln" => {
+                    if a <= 0.0 {
+                        return None;
+                    }
+                    a.ln()
+                }
+                "log" => {
+                    if a <= 0.0 {
+                        return None;
+                    }
+                    a.log10()
+                }
+                "exp" => a.exp(),
+                "floor" => a.floor(),
+                "ceil" => a.ceil(),
+                "round" => a.round(),
+                _ => return None,
+            };
+            return Some(r);
+        }
+        None
+    }
+}
+
+// oblicza wyrazenie; "" gdy blad skladni / dzielenie przez zero / wynik nieskonczony
+pub fn hw_calc(expr: String) -> String {
+    let cleaned: String = expr.replace(',', ".").replace('×', "*").replace('÷', "/");
+    if cleaned.trim().is_empty() || cleaned.len() > 200 {
+        return String::new();
+    }
+    let mut p = CalcP { s: cleaned.chars().collect(), p: 0 };
+    let v = match p.expr() {
+        Some(v) => v,
+        None => return String::new(),
+    };
+    if p.peek().is_some() || !v.is_finite() {
+        return String::new();
+    }
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        return format!("{}", v as i64);
+    }
+    if v.abs() >= 1e15 || (v != 0.0 && v.abs() < 1e-9) {
+        return format!("{:e}", v);
+    }
+    let s = format!("{:.10}", v);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+]
