@@ -105,6 +105,39 @@ jako `_`, a prawdziwy podkreślnik jako `__`: `W-t` → `keys_W_t`, `KP_Enter` �
 ### autostart
 `autostart_a001`, `autostart_a002`… — polecenia uruchamiane przy logowaniu (kolejność alfabetyczna).
 
+### Nowe klucze (rozbudowa 0.3)
+
+| Klucz | Domyślnie | Opis |
+|---|---|---|
+| `appearance.icon_theme` | *(puste)* | motyw ikon dla launchera, traya i powiadomień; puste = motyw GTK, potem Adwaita/hicolor |
+| `appearance.contrast` | `normal` | `high` = paleta wysokiego kontrastu i gruby obrys fokusu |
+| `appearance.reduce_motion` | `0` | wyłącza animacje |
+| `a11y.speak` | `0` | czyta powiadomienia na głos (`spd-say` lub `espeak-ng`) |
+| `panel.tray`, `panel.tray_click` | `1`, `activate` | ikony zasobnika; `menu` = lewy klik otwiera menu aplikacji (`ContextMenu`) |
+| `panel2.enabled/position/height/left/center/right` | `0`, `bottom`, `34`, `tasks`, *(puste)*, `desktops` | drugi panel na każdym monitorze (te same moduły co `panel.*`) |
+| `dock.enabled/position/size/apps/show_running` | `0`, `bottom`, `44`, *(puste)*, `1` | dok z przypiętymi aplikacjami (`apps` = nazwy lub polecenia po przecinku) |
+| `notify.history`, `notify.history_max`, `notify.group`, `notify.actions` | `1`, `100`, `1`, `1` | historia (centrum: `Super+N`), grupowanie po aplikacji, przyciski akcji |
+| `notify.sound`, `notify.sound_file` | `0`, *(puste)* | dźwięk powiadomień (puste = dźwięk z motywu freedesktop); wyciszany w trybie „nie przeszkadzać” |
+| `widgets.weather_city/units/interval` | *(puste)*, `metric`, `30` | pogoda z wttr.in (puste miasto = wyłączona); odświeżanie w minutach |
+| `widgets.media_player`, `widgets.sensors_interval` | *(puste)*, `3` | gracz `playerctl -p`; odstęp pomiaru CPU/RAM/temp. w sekundach |
+| `wallpaper.desk1` … `desk4` | *(puste)* | osobna tapeta (plik) dla pulpitu 1–4 |
+| `lock.fingerprint`, `lock.notifications`, `lock.media` | `1`, `count`, `1` | `fprintd-verify` na blokadzie; `none`/`count`/`full`; multimedia na blokadzie |
+| `power.lid_action`, `power.lid_action_ac` | `suspend`, `nothing` | klapa: `suspend` `hibernate` `lock` `nothing` `logind` (na baterii / na zasilaniu) |
+| `power.low_warning/low_battery/critical_battery/critical_action` | `1`, `15`, `5`, `hibernate` | ostrzeżenia o baterii i akcja przy poziomie krytycznym |
+| `profiles.auto`, `profiles.rules` | `1`, *(puste)* | automatyczne profile, np. `dom:ssid=Siec;praca:output=DP-1;kino:outputs=2` |
+
+**Moduły panelu** (listy `panel.left/center/right`, `panel2.*`): `launcher tasks clock date status power lock settings`
+oraz nowe `tray notifications cpu memory temperature media weather desktops clipboard overview`.
+
+**Launcher:** `=2+2*3` liczy (Enter kopiuje wynik), `>polecenie` uruchamia polecenie; ranking aplikacji uwzględnia częstość uruchamiania (`~/.cache/hwde/history`).
+
+**Skróty łączone:** wartość skrótu może zawierać kilka akcji rozdzielonych ` ++ `, np.
+`keys.W-2=action:GoToDesktop:to=2 ++ exec:hwde desktop mark 2`.
+
+**Profile** to pliki `~/.config/hwde/profiles/<nazwa>.conf` (linie `klucz=wartość`, tylko sekcje wyglądu: appearance, panel, panel2, dock,
+wallpaper, windows, notify, widgets, night, lock, power, a11y). Nakładają się na `hwde.conf`, którego nie zmieniają. Aktywny: `~/.config/hwde/active-profile`.
+**Motywy** (`.hwtheme`) to jeden plik: klucze wyglądu + `custom.css`; import nigdy nie rusza skrótów (`keys.*`), autostartu ani aplikacji.
+
 ## Uwagi o Hacker Langu w konfiguracji
 * Warunki pisz jako `? switch @zmienna`, `> test …` + `? ok` albo `?~`; zwykłe `? @a > 5` nie jest porównaniem liczb.
 * `% nazwa = @inna` **nie** podstawia zmiennej — użyj `::set nazwa @inna/…`.
