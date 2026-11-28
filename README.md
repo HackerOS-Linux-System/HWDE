@@ -67,6 +67,15 @@ Domyślne skróty: `Super+Enter` terminal · `Super+D`/`Super+Spacja` launcher �
 `Super+,` ustawienia · `Super+L` blokada · `Super+Q`/`Alt+F4` zamknij · `Super+F` pełny ekran · `Super+↑/↓/←/→` okno ·
 `Alt+Tab` przełączanie · `Super+W` następna tapeta · `Super+1…4` pulpity · `Ctrl+Alt+Del` zasilanie · `PrtSc` zrzut · klawisze głośności/jasności.
 
+## Nowości w 0.3 (nieopublikowane)
+
+Ikony aplikacji w launcherze, tray (StatusNotifierItem), powiadomienia z akcjami/obrazami/grupowaniem/historią i bez opóźnienia,
+okienka Wi-Fi / Bluetooth / dźwięk (z głośnością per aplikacja), historia schowka, przegląd okien i pulpity, widżety panelu
+(multimedia, pogoda, CPU/RAM/temperatura), drugi panel i dok, profile i motywy jako jeden plik, nowe strony Ustawień
+(sieć, dźwięk, drukarki, użytkownicy, aplikacje domyślne, motywy, profile, dostępność, zasilanie), edytor skrótów z wykrywaniem konfliktów,
+blokada z opóźnieniem i czytnikiem linii papilarnych, obsługa klapy/hibernacji/profili energii/baterii, błędy konfiguracji z numerem linii,
+`hwde selftest`. Szczegóły: [CHANGELOG.md](CHANGELOG.md), [docs/TESTING.md](docs/TESTING.md).
+
 ## Co przetestowano
 
 Na labwc 0.7.1 (backend headless) z prawdziwym klientem Wayland: panel i tapeta (dark/light), launcher z nawigacją
