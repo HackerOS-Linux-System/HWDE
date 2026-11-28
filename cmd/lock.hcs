@@ -2,10 +2,10 @@ get <bit:gui>
 include <sys>
 include <conf>
 include <sysinfo>
-include <shell>
+include <hwshell>
 include <popups>
 include <notifhist>
-include <widgets>
+include <hwwidgets>
 include <desktops>
 
 !! ============================================================================
