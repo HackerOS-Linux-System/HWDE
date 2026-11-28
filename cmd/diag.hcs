@@ -1,0 +1,221 @@
+get <bit:gui>
+include <sys>
+include <conf>
+include <sysinfo>
+include <icons>
+include <tray>
+
+!! ============================================================================
+!! Diagnostyka: bledy w hwde.conf (z numerem linii), mowa (zamiennik czytnika
+!! ekranu) oraz `hwde selftest` - raport o tym, co dziala na tym komputerze.
+!! ============================================================================
+
+!! pierwsza liczba po zadanym slowie kluczowym (np. "line 12" -> 12) albo -1
+fun number_after(text: Str, key: Str) -> Int [
+    let i = s_find(text.clone(), key.clone())
+    if i < 0 [
+        end -1
+    ]
+    let j = i + slen(key.clone())
+    let k = j
+    let n = slen(text.clone())
+    while k < n and s_find("0123456789", text.char_at(k)) >= 0 [
+        k = k + 1
+    ]
+    if k == j [
+        end -1
+    ]
+    end parse_i(s_sub(text.clone(), j, k))
+]
+
+fun first_line_of(text: Str) -> Str [
+    let parts = s_split(trim(text.clone()), "\n")
+    if parts.len() == 0 [
+        end ""
+    ]
+    end trim(parts[0].clone())
+]
+
+!! "" gdy hwde.conf jest poprawny, inaczej opis bledu z numerem linii (jesli da sie go odczytac)
+fun conf_error() -> Str [
+    let hl = hl_path()
+    if hl == "" [
+        end ""
+    ]
+    let rc = 0
+    if hw_which("timeout") [
+        rc = hw_status("timeout", ["-k", "2", "10", hl.clone(), "check", conf_path()])
+    ] else [
+        rc = hw_status(hl.clone(), ["check", conf_path()])
+    ]
+    if rc == 0 [
+        end ""
+    ]
+    if rc == 124 or rc == 137 [
+        end "hl nie odpowiada (przekroczono 10 s) - uzywam odczytu statycznego"
+    ]
+    let out = gui_run("sh", ["-c", hl + " check '" + conf_path() + "' 2>&1"])
+    let line = number_after(out.clone(), "line ")
+    if line < 0 [
+        line = number_after(out.clone(), "linia ")
+    ]
+    if line < 0 [
+        line = number_after(out.clone(), "linii ")
+    ]
+    if line < 0 [
+        line = number_after(out.clone(), "hwde.conf:")
+    ]
+    let msg = first_line_of(out.clone())
+    if slen(msg.clone()) > 160 [
+        msg = s_sub(msg.clone(), 0, 160)
+    ]
+    if line >= 0 [
+        end "linia " + (line as Str) + ": " + msg
+    ]
+    end msg
+]
+
+!! powiadomienie o bledzie konfiguracji (jesli jest)
+fun conf_error_notify(c: Conf) -> Str [
+    let e = conf_error()
+    if e != "" [
+        hw_notify_send("HWDE", tr(c.clone(), "Błąd w hwde.conf - używam ustawień statycznych", "Error in hwde.conf - using static settings"), e, 2, 0)
+    ]
+    end e
+]
+
+!! ---------------------------------------------------------------- mowa (zamiennik AT-SPI)
+!! Pelna obsluga AT-SPI (Orca) nie jest zaimplementowana. Zamiast tego HWDE moze
+!! czytac na glos powiadomienia i komunikaty (a11y.speak=1) przez spd-say / espeak-ng.
+fun speak(c: Conf, text: Str) [
+    if not cget_b(c.clone(), "a11y.speak") or trim(text.clone()) == "" [
+        end
+    ]
+    if hw_which("spd-say") [
+        gui_spawn("spd-say", [text])
+        end
+    ]
+    if hw_which("espeak-ng") [
+        gui_spawn("espeak-ng", [text])
+    ]
+]
+
+!! ---------------------------------------------------------------- hwde selftest
+fun st_line(ok: Bool, label: Str, detail: Str) -> Str [
+    let mark = "[ -- ]"
+    if ok [
+        mark = "[ OK ]"
+    ]
+    end mark + " " + label + "  " + detail + "\n"
+]
+
+fun st_tool(name: Str, purpose: Str) -> Str [
+    end st_line(hw_which(name.clone()), name, purpose)
+]
+
+fun selftest_text() -> Str [
+    let c = conf_live()
+    let o = "HWDE selftest\n=============\n"
+    o = o + "Sesja:\n"
+    o = o + st_line(gui_env("WAYLAND_DISPLAY") != "", "WAYLAND_DISPLAY", gui_env("WAYLAND_DISPLAY"))
+    o = o + st_line(hw_status("pgrep", ["-x", "labwc"]) == 0, "labwc", "kompozytor dziala")
+    o = o + st_line(gui_env("DBUS_SESSION_BUS_ADDRESS") != "" or fexists(hw_run_dir() + "/bus"), "D-Bus sesji", "wymagany dla powiadomien i traya")
+    o = o + st_line(hw_status("pgrep", ["-f", "hwde shell"]) == 0, "hwde shell", "panel dziala")
+    o = o + "\nDzwiek:\n"
+    o = o + st_line(has_audio(), "wpctl/pactl", "glosnosc " + (vol_get() as Str) + "%")
+    o = o + st_tool("pactl", "lista urzadzen i glosnosc per aplikacja")
+    o = o + "\nEkran i zasilanie:\n"
+    o = o + st_line(has_brightness(), "jasnosc", (bright_get() as Str) + "%")
+    o = o + st_line(battery_pct() >= 0, "bateria", (battery_pct() as Str) + "%")
+    o = o + st_line(has_lid(), "pokrywa laptopa", "/proc/acpi/button/lid")
+    o = o + st_tool("systemd-inhibit", "wlasna obsluga pokrywy")
+    o = o + st_tool("powerprofilesctl", "profile energii")
+    o = o + st_tool("wlr-randr", "skala ekranu")
+    o = o + st_tool("wlopm", "wylaczanie ekranu po bezczynnosci")
+    o = o + st_tool("wlsunset", "nocne swiatlo")
+    o = o + "\nSiec i Bluetooth:\n"
+    o = o + st_tool("nmcli", "Wi-Fi i lista sieci")
+    o = o + st_tool("bluetoothctl", "Bluetooth")
+    o = o + "\nBlokada ekranu:\n"
+    o = o + st_line(fexists("/usr/sbin/unix_chkpwd") or fexists("/sbin/unix_chkpwd") or fexists("/usr/bin/unix_chkpwd") or fexists("/usr/libexec/unix_chkpwd"), "unix_chkpwd", "weryfikacja hasla")
+    o = o + st_tool("fprintd-verify", "czytnik linii papilarnych")
+    o = o + st_tool("playerctl", "multimedia (panel, blokada)")
+    o = o + "\nSchowek, ikony, zrzuty:\n"
+    o = o + st_tool("wl-copy", "wl-clipboard")
+    o = o + st_tool("cliphist", "historia schowka")
+    o = o + st_tool("rsvg-convert", "ikony SVG w launcherze/trayu")
+    o = o + st_tool("grim", "zrzuty ekranu")
+    o = o + st_tool("slurp", "zrzut obszaru")
+    o = o + st_tool("wtype", "przelaczanie pulpitow z panelu")
+    o = o + st_tool("spd-say", "mowa (a11y.speak)")
+    o = o + "\nIkony:\n"
+    o = o + st_line(hw_icon_prepare(icon_theme_pref(c.clone())) > 0, "indeks ikon", (hw_icon_prepare(icon_theme_pref(c.clone())) as Str) + " nazw")
+    o = o + st_line(hw_icon_find("firefox", 48, icon_theme_pref(c.clone()), "") != "", "ikona firefox", hw_icon_find("firefox", 48, icon_theme_pref(c.clone()), ""))
+    let ce = conf_error()
+    o = o + "\nKonfiguracja:\n"
+    o = o + st_line(ce == "", "hwde.conf", ce)
+    o = o + st_line(hl_path() != "", "hl", "interpreter Hacker Lang (bez niego - czytnik statyczny)")
+    if hl_path() != "" and hw_which("timeout") [
+        o = o + st_line(hw_status("timeout", ["-k", "1", "6", hl_path(), "--version"]) == 0, "hl odpowiada", "w ciagu 6 s")
+    ]
+    o = o + "\nSesja:\n"
+    o = o + st_line(fexists(home_dir() + "/.cache/hwde/session.log"), "session.log", home_dir() + "/.cache/hwde/session.log")
+    o = o + st_line(fexists(home_dir() + "/.config/labwc/autostart"), "labwc autostart", home_dir() + "/.config/labwc/autostart")
+    end o
+]
+
+fun run_selftest() [
+    let t = selftest_text()
+    log(t)
+    let dir = gui_env("XDG_CACHE_HOME")
+    if dir == "" [
+        dir = home_dir() + "/.cache"
+    ]
+    gui_run("mkdir", ["-p", dir + "/hwde"])
+    gui_write_file(dir + "/hwde/selftest.txt", t)
+    log("Raport zapisano: " + dir + "/hwde/selftest.txt")
+]
+
+!! ---------------------------------------------------------------- dzwiek powiadomien
+!! notify.sound=1; opcjonalnie notify.sound_file=/sciezka/do/pliku.oga. Kolejnosc: wlasny plik
+!! (paplay / pw-play), canberra-gtk-play (motyw dzwiekowy), standardowy plik freedesktop.
+fun notif_sound(c: Conf, urg: Int) [
+    if not cget_b(c.clone(), "notify.sound") [
+        end
+    ]
+    let f = trim(cget(c.clone(), "notify.sound_file"))
+    if f == "" or not fexists(f.clone()) [
+        f = ""
+    ]
+    if f == "" and hw_which("canberra-gtk-play") [
+        let id = "message-new-instant"
+        if urg >= 2 [
+            id = "dialog-warning"
+        ]
+        gui_spawn("canberra-gtk-play", ["-i", id, "-d", "HWDE"])
+        end
+    ]
+    if f == "" [
+        let cands = ["/usr/share/sounds/freedesktop/stereo/message.oga", "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga", "/usr/share/sounds/freedesktop/stereo/bell.oga"]
+        if urg >= 2 [
+            cands = ["/usr/share/sounds/freedesktop/stereo/dialog-warning.oga", "/usr/share/sounds/freedesktop/stereo/bell.oga"]
+        ]
+        let i = 0
+        while i < cands.len() and f == "" [
+            if fexists(cands[i].clone()) [
+                f = cands[i].clone()
+            ]
+            i = i + 1
+        ]
+    ]
+    if f == "" [
+        end
+    ]
+    if hw_which("paplay") [
+        gui_spawn("paplay", [f])
+        end
+    ]
+    if hw_which("pw-play") [
+        gui_spawn("pw-play", [f])
+    ]
+]
