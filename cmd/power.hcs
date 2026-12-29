@@ -11,8 +11,7 @@ include <sysinfo>
 !! "handle-lid-switch" przez systemd-inhibit) i sam wykonuje wybrana akcje.
 !! ============================================================================
 fun lid_closed() -> Bool [
-    let o = gui_run("sh", ["-c", "cat /proc/acpi/button/lid/*/state 2>/dev/null"])
-    end s_find(o.clone(), "closed") >= 0
+    end hw_lid_closed()
 ]
 
 fun has_lid() -> Bool [
