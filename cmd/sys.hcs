@@ -171,6 +171,157 @@ pub fn gui_upper(s: String) -> String {
     s.to_uppercase()
 }
 
+// ------------------------------------------------------------ polecenia w tle
+// Wynik ostatniego uruchomienia wraca od razu (z przedrostkiem "="; "" = jeszcze brak), a gdy jest starszy
+// niz ttl_ms, osobny watek odswieza go. Dzieki temu wpctl/nmcli/playerctl nie zatrzymuja petli interfejsu.
+struct Bg {
+    at: std::time::Instant,
+    out: String,
+    busy: bool,
+}
+
+static BG: Mutex<Option<std::collections::HashMap<String, Bg>>> = Mutex::new(None);
+
+pub fn hw_run_bg(cmd: String, args: Vec<String>, ttl_ms: i64) -> String {
+    let key = format!("{} {}", cmd, args.join(" "));
+    let mut g = match BG.lock() {
+        Ok(g) => g,
+        Err(_) => return String::new(),
+    };
+    let map = g.get_or_insert_with(Default::default);
+    let first = !map.contains_key(&key);
+    let e = map.entry(key.clone()).or_insert_with(|| Bg { at: std::time::Instant::now(), out: String::new(), busy: false });
+    let stale = first || e.at.elapsed().as_millis() as i64 >= ttl_ms;
+    let out = e.out.clone();
+    if stale && !e.busy {
+        e.busy = true;
+        std::thread::spawn(move || {
+            let res = std::process::Command::new(&cmd)
+                .args(&args)
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
+            if let Ok(mut g) = BG.lock() {
+                if let Some(e) = g.as_mut().and_then(|m| m.get_mut(&key)) {
+                    e.out = format!("={}", res);
+                    e.at = std::time::Instant::now();
+                    e.busy = false;
+                }
+            }
+        });
+    }
+    out
+}
+
+// po akcji uzytkownika (np. pauza) stare wyniki sa nieaktualne
+pub fn hw_bg_forget(cmd: String) -> i64 {
+    if let Ok(mut g) = BG.lock() {
+        if let Some(m) = g.as_mut() {
+            m.retain(|k, _| !k.starts_with(&cmd));
+        }
+    }
+    0
+}
+
+pub fn hw_lid_closed() -> bool {
+    let rd = match std::fs::read_dir("/proc/acpi/button/lid") {
+        Ok(r) => r,
+        Err(_) => return false,
+    };
+    rd.flatten().any(|e| std::fs::read_to_string(e.path().join("state")).map(|s| s.contains("closed")).unwrap_or(false))
+}
+
+// ------------------------------------------------------------ tapeta: kolor / gradient jako maly PNG dla swaybg
+// c1, c2: kolory gui (0xRRGGBBAA). Zwraca sciezke pliku albo "".
+pub fn hw_gradient_png(c1: i64, c2: i64, angle: f64) -> String {
+    let base = std::env::var("XDG_CACHE_HOME").unwrap_or_else(|_| format!("{}/.cache", std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string())));
+    let dir = format!("{}/hwde", base);
+    let _ = std::fs::create_dir_all(&dir);
+    let path = format!("{}/wall-{:08x}-{:08x}-{}.png", dir, c1 as u32, c2 as u32, angle.round() as i64);
+    if std::path::Path::new(&path).is_file() {
+        return path;
+    }
+    let (w, h) = (960u32, 540u32);
+    let a = angle.to_radians();
+    let (dx, dy) = (a.sin(), -a.cos());
+    let len = ((w as f64 * dx).abs() + (h as f64 * dy).abs()).max(1.0);
+    // rozpraszanie (Bayer 4x4) - bez widocznych pasow na ciemnym gradiencie
+    let bayer = [0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0];
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let t = (((x as f64 + 0.5 - w as f64 / 2.0) * dx + (y as f64 + 0.5 - h as f64 / 2.0) * dy) / len + 0.5).clamp(0.0, 1.0);
+            let d = (bayer[((y % 4) * 4 + x % 4) as usize] + 0.5) / 16.0;
+            for shift in [24, 16, 8] {
+                let v1 = ((c1 >> shift) & 255) as f64;
+                let v2 = ((c2 >> shift) & 255) as f64;
+                px.push((v1 + (v2 - v1) * t + d).floor().clamp(0.0, 255.0) as u8);
+            }
+            px.push(255);
+        }
+    }
+    if hw_png_rgba(&path, w, h, &px) { path } else { String::new() }
+}
+
+// ------------------------------------------------------------ hwde perf
+fn proc_ticks(name: &str) -> Vec<(i32, u64)> {
+    let mut out = Vec::new();
+    let me = std::process::id() as i32;
+    for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let pid: i32 = match e.file_name().to_string_lossy().parse() {
+            Ok(p) => p,
+            Err(_) => continue,
+        };
+        let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
+        if pid == me || comm.trim() != name {
+            continue;
+        }
+        let stat = std::fs::read_to_string(e.path().join("stat")).unwrap_or_default();
+        let f: Vec<&str> = stat.rsplit(')').next().unwrap_or("").split_whitespace().collect();
+        if f.len() > 12 {
+            let t = f[11].parse::<u64>().unwrap_or(0) + f[12].parse::<u64>().unwrap_or(0);
+            out.push((pid, t));
+        }
+    }
+    out
+}
+
+pub fn hw_perf_report() -> String {
+    let mut r = String::from("HWDE - raport wydajnosci\n");
+    let mut drivers = Vec::new();
+    for e in std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if n.starts_with("card") && !n.contains('-') {
+            let d = std::fs::read_link(e.path().join("device/driver"))
+                .ok()
+                .and_then(|p| p.file_name().map(|f| f.to_string_lossy().to_string()))
+                .unwrap_or_else(|| "?".to_string());
+            drivers.push(format!("{}={}", n, d));
+        }
+    }
+    r.push_str(&format!("sterownik GPU : {}\n", if drivers.is_empty() { "brak /dev/dri".to_string() } else { drivers.join(" ") }));
+    let render = std::fs::read_dir("/dev/dri").into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().starts_with("renderD"));
+    r.push_str(&format!("akceleracja 3D: {}\n", if render { "jest wezel renderD" } else { "BRAK wezla renderD (rysowanie programowe)" }));
+    r.push_str(&format!("WLR_RENDERER  : {}\n", std::env::var("WLR_RENDERER").unwrap_or_else(|_| "(automatyczny)".to_string())));
+    let vm = std::process::Command::new("systemd-detect-virt").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    r.push_str(&format!("wirtualizacja : {}\n", if vm.is_empty() { "?" } else { &vm }));
+    let names = ["hwde", "labwc", "swaybg", "Xwayland"];
+    let before: Vec<_> = names.iter().map(|n| proc_ticks(n)).collect();
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
+    for (i, n) in names.iter().enumerate() {
+        for (pid, t) in proc_ticks(n) {
+            if let Some((_, t0)) = before[i].iter().find(|(p, _)| *p == pid) {
+                r.push_str(&format!("CPU {:<10}: {:.1}% (pid {})\n", n, (t - t0) as f64 / hz / 5.0 * 100.0, pid));
+            }
+        }
+    }
+    r.push_str("Log sesji: ~/.cache/hwde/session.log ; wymuszenie renderera: HWDE_RENDERER=pixman|gles2\n");
+    r
+}
+
 pub fn hw_sleep_ms(ms: i64) -> i64 {
     std::thread::sleep(std::time::Duration::from_millis(ms.max(0) as u64));
     0
