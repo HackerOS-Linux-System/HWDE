@@ -35,6 +35,32 @@ export XCURSOR_SIZE
 : "${WLR_RENDERER_ALLOW_SOFTWARE:=1}"
 export WLR_RENDERER_ALLOW_SOFTWARE
 
+# Renderer kompozytora. Karty bez akceleracji 3D (VM: bochs/cirrus/qxl, albo brak sterownika GPU:
+# simpledrm) przez llvmpipe mocno laguja - wbudowany renderer programowy pixman jest tam wyraznie lzejszy.
+# Wlasny wybor: HWDE_RENDERER=pixman|gles2|vulkan (np. w /etc/environment); WLR_RENDERER ma pierwszenstwo.
+if [ -z "$WLR_RENDERER" ]; then
+    if [ -n "$HWDE_RENDERER" ]; then
+        export WLR_RENDERER="$HWDE_RENDERER"
+    else
+        drivers=""
+        for d in /sys/class/drm/card[0-9]*/device/driver; do
+            [ -e "$d" ] && drivers="$drivers $(basename "$(readlink -f "$d")")"
+        done
+        # tylko gdy KAZDA karta jest bez 3D
+        soft=""
+        for d in $drivers; do
+            case "$d" in
+                bochs|bochs-drm|cirrus|cirrus-qemu|qxl|simpledrm|simple-framebuffer) soft=1 ;;
+                *) soft=""; break ;;
+            esac
+        done
+        if [ -n "$soft" ]; then
+            export WLR_RENDERER=pixman
+            echo "karta bez akceleracji 3D ($drivers) - WLR_RENDERER=pixman"
+        fi
+    fi
+fi
+
 # --- konfiguracja labwc generowana z ~/.config/hwde/hwde.conf -----------
 if command -v hwde >/dev/null 2>&1; then
     if command -v timeout >/dev/null 2>&1; then
