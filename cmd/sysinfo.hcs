@@ -144,13 +144,9 @@ struct Net [
 ]
 
 !! kind: wifi | ethernet | none | unknown
-fun net_get() -> Net [
-    if not has_nmcli() [
-        end Net("unknown", "", false)
-    ]
-    let radio = out_of("nmcli", ["radio", "wifi"])
+fun net_parse(radio: Str, dev: Str) -> Net [
     let on = radio == "enabled"
-    let lines = s_split(out_of("nmcli", ["-t", "-f", "TYPE,STATE,CONNECTION", "device"]), "\n")
+    let lines = s_split(dev, "\n")
     let kind = "none"
     let name = ""
     let i = 0
@@ -169,6 +165,71 @@ fun net_get() -> Net [
         i = i + 1
     ]
     end Net(kind, name, on)
+]
+
+fun net_get() -> Net [
+    if not has_nmcli() [
+        end Net("unknown", "", false)
+    ]
+    end net_parse(out_of("nmcli", ["radio", "wifi"]), out_of("nmcli", ["-t", "-f", "TYPE,STATE,CONNECTION", "device"]))
+]
+
+!! wersje dla panelu: nie blokuja interfejsu, do czasu pierwszego wyniku zwracaja poprzednia wartosc
+fun bg_body(o: Str) -> Str [
+    end s_sub(o.clone(), 1, slen(o.clone()))
+]
+
+fun net_get_bg(prev: Net) -> Net [
+    if not has_nmcli() [
+        end prev.clone()
+    ]
+    let radio = hw_run_bg("nmcli", ["radio", "wifi"], 15000)
+    let dev = hw_run_bg("nmcli", ["-t", "-f", "TYPE,STATE,CONNECTION", "device"], 15000)
+    if radio == "" or dev == "" [
+        end prev.clone()
+    ]
+    end net_parse(bg_body(radio), bg_body(dev))
+]
+
+fun vol_get_bg(prev: Int) -> Int [
+    if have_wpctl() [
+        let o: Str = hw_run_bg("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"], 3000)
+        if s_starts(o.clone(), "=Volume:") [
+            let v = parse_f(trim(s_sub(o.clone(), 8, slen(o.clone()))))
+            end fround(v * 100.0) as Int
+        ]
+        end prev
+    ]
+    if have_pactl() [
+        let o2: Str = hw_run_bg("pactl", ["get-sink-volume", "@DEFAULT_SINK@"], 3000)
+        let i = s_find(o2.clone(), "%")
+        if i > 0 [
+            let j = i - 1
+            while j >= 0 and o2.char_at(j) != " " and o2.char_at(j) != "/" [
+                j = j - 1
+            ]
+            end parse_i(trim(s_sub(o2.clone(), j + 1, i)))
+        ]
+    ]
+    end prev
+]
+
+fun vol_muted_bg(prev: Bool) -> Bool [
+    if have_wpctl() [
+        let o: Str = hw_run_bg("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"], 3000)
+        if o == "" [
+            end prev
+        ]
+        end s_find(o.clone(), "MUTED") >= 0
+    ]
+    if have_pactl() [
+        let o2: Str = hw_run_bg("pactl", ["get-sink-mute", "@DEFAULT_SINK@"], 3000)
+        if o2 == "" [
+            end prev
+        ]
+        end s_find(o2.clone(), "yes") >= 0
+    ]
+    end prev
 ]
 
 fun wifi_set(on: Bool) [
