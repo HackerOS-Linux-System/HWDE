@@ -98,6 +98,10 @@ fun main() [
             ]
         ]
     ]
+    if cmd == "perf" [
+        !! diagnostyka lagow: sterownik GPU, renderer i zuzycie CPU przez 5 s
+        log(hw_perf_report())
+    ]
     if cmd == "selftest" [
         run_selftest()
     ]
@@ -130,7 +134,7 @@ fun main() [
         log("hwde 0.2 (HackerOS Wayland Desktop Environment)")
     ]
     if cmd == "help" or cmd == "--help" or cmd == "-h" [
-        log("hwde - HackerOS Wayland Desktop Environment\n\nPOLECENIA\n  shell          panel, tapeta, powiadomienia, blokada po bezczynnosci (uruchamiane przez autostart)\n  launcher       launcher aplikacji (przelacznik)\n  popup quick    szybkie ustawienia      popup calendar   kalendarz\n  power          menu zasilania          lock             ekran blokady\n  osd volume +5 | volume -5 | mute | brightness +5 | brightness -5\n  settings       aplikacja Ustawienia\n  run <rola>     terminal | browser | files | editor | screenshot\n  notify <tytul> [tresc]   wyslij powiadomienie\n  apply          wygeneruj konfiguracje labwc z hwde.conf i przeladuj labwc\n  config         wypisz biezaca konfiguracje (plik Hacker Langa)\n  wallpaper ...  tapety: set|color|gradient|preset|folder|slideshow|next|prev|random|list|current\n  check          sprawdz skladnie hwde.conf (hl check, z numerem linii)\n  selftest       raport: co dziala na tym komputerze (audio, bateria, siec, ikony, tray...)\n  desktop go N | mark N | (bez argumentu: biezacy pulpit)\n  profile list | set <nazwa> | none | save <nazwa> | delete <nazwa> | auto\n  theme list | export <nazwa> [katalog] | import <plik.hwtheme> | apply <nazwa>\n  popup tray | notifications | clipboard | overview | wifi | bluetooth | audio\n  backup         zapisz kopie zapasowa hwde.conf\n  autostart      uruchamiane przez labwc: skala ekranu, polkit, autostart, powloka")
+        log("hwde - HackerOS Wayland Desktop Environment\n\nPOLECENIA\n  shell          panel, tapeta, powiadomienia, blokada po bezczynnosci (uruchamiane przez autostart)\n  launcher       launcher aplikacji (przelacznik)\n  popup quick    szybkie ustawienia      popup calendar   kalendarz\n  power          menu zasilania          lock             ekran blokady\n  osd volume +5 | volume -5 | mute | brightness +5 | brightness -5\n  settings       aplikacja Ustawienia\n  run <rola>     terminal | browser | files | editor | screenshot\n  notify <tytul> [tresc]   wyslij powiadomienie\n  apply          wygeneruj konfiguracje labwc z hwde.conf i przeladuj labwc\n  config         wypisz biezaca konfiguracje (plik Hacker Langa)\n  wallpaper ...  tapety: set|color|gradient|preset|folder|slideshow|next|prev|random|list|current\n  check          sprawdz skladnie hwde.conf (hl check, z numerem linii)\n  perf           diagnostyka wydajnosci (GPU, renderer, CPU)\n  selftest       raport: co dziala na tym komputerze (audio, bateria, siec, ikony, tray...)\n  desktop go N | mark N | (bez argumentu: biezacy pulpit)\n  profile list | set <nazwa> | none | save <nazwa> | delete <nazwa> | auto\n  theme list | export <nazwa> [katalog] | import <plik.hwtheme> | apply <nazwa>\n  popup tray | notifications | clipboard | overview | wifi | bluetooth | audio\n  backup         zapisz kopie zapasowa hwde.conf\n  autostart      uruchamiane przez labwc: skala ekranu, polkit, autostart, powloka")
     ]
     if cmd == "run" [
         if a.len() > 1 [
