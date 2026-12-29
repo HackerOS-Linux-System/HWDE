@@ -867,19 +867,16 @@ fun shell_update(s: Shell, m: Message) -> Shell [
     if m.id == "tick" [
         n.ticks = n.ticks + 1
         n.clock = clock_now()
+        !! programy zewnetrzne dzialaja w tle - petla interfejsu na nie nie czeka
+        n.vol = vol_get_bg(n.vol)
+        n.muted = vol_muted_bg(n.muted)
+        n.net = net_get_bg(n.net.clone())
         if n.ticks % 8 == 0 [
-            n.vol = vol_get()
-            n.muted = vol_muted()
             n.bat = battery_pct()
             n.charging = battery_charging_now()
         ]
-        if n.ticks % 20 == 0 [
-            n.net = net_get()
-        ]
         n.desk = desk_get()
-        if n.ticks % 2 == 0 [
-            n.media = media_info(n.c.clone())
-        ]
+        n.media = media_info_bg(n.c.clone(), n.media.clone())
         if n.ticks % iclamp(cget_i(n.c.clone(), "widgets.sensors_interval"), 1, 30) == 0 [
             let cs = cpu_sample()
             n.cpu = cpu_percent(n.cpu_total, n.cpu_idle, cs[0], cs[1])
@@ -1075,7 +1072,7 @@ fun run_shell() [
     s.dock = dock_load(s.c.clone())
     s.desk = desk_get()
     let wc = desk_wall_conf(s.c.clone(), s.desk)
-    s.wimg = wall_is_image(wc.clone())
+    s.wimg = wall_external(wc.clone())
     let wsig = wall_sig(wc.clone()) + "|d" + (s.desk as Str)
     let wchk = gui_now_ms()
     wall_apply_image(wc.clone())
@@ -1112,7 +1109,7 @@ fun run_shell() [
             let nsig = wall_sig(wc2.clone()) + "|d" + (s.desk as Str)
             if nsig != wsig [
                 wsig = nsig
-                s.wimg = wall_is_image(wc2.clone())
+                s.wimg = wall_external(wc2.clone())
                 wall_apply_image(wc2.clone())
             ]
             if s.net.name != last_net [
@@ -1208,22 +1205,32 @@ fun run_shell() [
         ]
         let uis: List<Element> = []
         for id in app.window_ids() [
-            let e = bar_view(s.clone())
-            if id == toast_win [
-                e = toasts_view(s.clone())
-            ]
-            if id == dock_win [
-                e = dock_view(s.clone())
-            ]
+            !! budujemy tylko widok, ktory faktycznie nalezy do tego okna
+            let kind = "bar"
             let w = 0
             while w < wins.len() [
-                if wins[w].id == id and wins[w].kind == "wall" [
-                    e = wall_view(desk_wall_conf(s.c.clone(), s.desk), s.th.clone())
-                ]
-                if wins[w].id == id and wins[w].kind == "bar2" [
-                    e = bar_view_for(s.clone(), "panel2", "hwde-panel2")
+                if wins[w].id == id [
+                    kind = wins[w].kind.clone()
                 ]
                 w = w + 1
+            ]
+            if id == toast_win [
+                kind = "toast"
+            ]
+            if id == dock_win [
+                kind = "dock"
+            ]
+            let e = space().width(fixed(0.0))
+            if kind == "bar" [
+                e = bar_view(s.clone())
+            ] elif kind == "bar2" [
+                e = bar_view_for(s.clone(), "panel2", "hwde-panel2")
+            ] elif kind == "wall" [
+                e = wall_view(desk_wall_conf(s.c.clone(), s.desk), s.th.clone())
+            ] elif kind == "toast" [
+                e = toasts_view(s.clone())
+            ] elif kind == "dock" [
+                e = dock_view(s.clone())
             ]
             uis.push(e)
         ]
