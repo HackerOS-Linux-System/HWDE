@@ -266,6 +266,7 @@ fun wall_is_image(c: Conf) -> Bool [
 !! podpis stanu tapety - powloka stosuje tapete ponownie tylko gdy sie zmieni
 fun wall_sig(c: Conf) -> Str [
     let sig = cget(c.clone(), "wallpaper.mode") + "|" + cget(c.clone(), "wallpaper.fit") + "|" + cget(c.clone(), "wallpaper.color1")
+    sig = sig + "|" + cget(c.clone(), "wallpaper.color2") + "|" + cget(c.clone(), "wallpaper.angle") + "|" + b01(is_dark(c.clone()))
     if wall_is_image(c.clone()) [
         sig = sig + "|img|" + wall_effective(c.clone(), is_dark(c.clone()))
         let outs = wall_out_keys(c.clone())
@@ -288,9 +289,31 @@ fun wall_bg_color(c: Conf) -> Str [
     end "#000000"
 ]
 
+!! czy tlo rysuje swaybg (wtedy powloka NIE otwiera pelnoekranowego okna - to ono powodowalo lagi)
+fun wall_external(c: Conf) -> Bool [
+    end hw_which("swaybg")
+]
+
+!! kolor / gradient: maly obrazek rozciagany przez swaybg
+fun wall_apply_generated(c: Conf) [
+    let cols = wall_colors(c.clone(), hw_theme(c.clone()))
+    let second = cols[1]
+    if cget(c.clone(), "wallpaper.mode") == "color" [
+        second = cols[0]
+    ]
+    let f = hw_gradient_png(cols[0], second, cget_f(c.clone(), "wallpaper.angle"))
+    if f != "" [
+        gui_spawn("swaybg", ["-o", "*", "-i", f, "-m", "stretch"])
+    ]
+]
+
 fun wall_apply_image(c: Conf) [
     hw_status("pkill", ["-x", "swaybg"])
+    if not wall_external(c.clone()) [
+        end
+    ]
     if not wall_is_image(c.clone()) [
+        wall_apply_generated(c.clone())
         end
     ]
     let fit = cget(c.clone(), "wallpaper.fit")
